@@ -1,0 +1,94 @@
+@import "tailwindcss";
+
+:root,
+html[data-theme="light"] {
+  --bg-canvas: #f2f2f7;
+  --bg-card: #ffffff;
+  --bg-elevated: #f9f9fb;
+  --bg-subtle: #e9e9ef;
+  --bg-glass: rgba(255, 255, 255, 0.84);
+  --text-primary: #000000;
+  --text-secondary: #6c6c70;
+  --text-tertiary: #8e8e93;
+  --border-subtle: rgba(60, 60, 67, 0.12);
+  --shadow-card: 0 2px 14px rgba(0, 0, 0, 0.045), 0 1px 2px rgba(0, 0, 0, 0.04);
+
+  --ring-kcal: #fa114f;
+  --ring-protein: #34c759;
+  --ring-carbs: #007aff;
+  --ring-fat: #ff9f0a;
+  --accent-indigo: #5e5ce6;
+}
+
+html[data-theme="dark"] {
+  --bg-canvas: #000000;
+  --bg-card: #1c1c1e;
+  --bg-elevated: #2c2c2e;
+  --bg-subtle: #252528;
+  --bg-glass: rgba(28, 28, 30, 0.86);
+  --text-primary: #ffffff;
+  --text-secondary: #aeaeb2;
+  --text-tertiary: #8e8e93;
+  --border-subtle: rgba(255, 255, 255, 0.11);
+  --shadow-card: 0 2px 18px rgba(0, 0, 0, 0.5);
+
+  --ring-kcal: #ff375f;
+  --ring-protein: #30d158;
+  --ring-carbs: #0a84ff;
+  --ring-fat: #ff9f0a;
+  --accent-indigo: #5e5ce6;
+}
+
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",
+    "Inter", system-ui, -apple-system, sans-serif;
+  overscroll-behavior-y: contain;
+  min-height: 100%;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.card-surface {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+  border-radius: 22px;
+}
+
+.card-elevated {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+}
+
+.glass-bar {
+  background-color: var(--bg-glass);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.pt-safe {
+  padding-top: max(14px, env(safe-area-inset-top));
+}
+
+.pb-safe {
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
