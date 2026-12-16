@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Pause, Play, Plus, RotateCcw, SkipForward, Timer } from "lucide-react";
+import { Plus, Timer, X } from "lucide-react";
 
-function playBeep() {
+function playChime() {
   try {
     const AudioCtx =
       window.AudioContext ||
@@ -15,65 +15,93 @@ function playBeep() {
     const gain = ctx.createGain();
     osc.type = "sine";
     osc.frequency.setValueAtTime(880, ctx.currentTime);
-    gain.gain.setValueAtTime(0.16, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+    gain.gain.setValueAtTime(0.14, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.42);
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start();
-    osc.stop(ctx.currentTime + 0.45);
+    osc.stop(ctx.currentTime + 0.42);
   } catch {
     // ignore audio restrictions
   }
   try {
-    navigator.vibrate?.([120, 80, 120]);
+    navigator.vibrate?.([100, 70, 100]);
   } catch {
     // ignore
   }
 }
 
 export function RestTimerBar({
-  secondsLeft,
+  endsAt,
   totalSeconds,
-  isRunning,
-  label,
-  onAddSeconds,
-  onTogglePause,
+  onAdjustSeconds,
   onStop,
   onStartPreset,
 }: {
-  secondsLeft: number;
+  endsAt: number | null;
   totalSeconds: number;
-  isRunning: boolean;
-  label?: string;
-  onAddSeconds: (delta: number) => void;
-  onTogglePause: () => void;
+  onAdjustSeconds: (delta: number) => void;
   onStop: () => void;
   onStartPreset: (sec: number) => void;
 }) {
-  const [finishedFlash, setFinishedFlash] = useState(false);
-  const prevRef = useRef(secondsLeft);
+  const [now, setNow] = useState(() => Date.now());
+  const [doneBanner, setDoneBanner] = useState(false);
+  const firedEndsAtRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (prevRef.current > 0 && secondsLeft === 0) {
-      playBeep();
-      setFinishedFlash(true);
-      const t = setTimeout(() => setFinishedFlash(false), 3200);
+    if (!endsAt) return;
+    const tick = () => setNow(Date.now());
+    tick();
+    const id = setInterval(tick, 250);
+    const onVis = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [endsAt]);
+
+  const secondsLeft = endsAt
+    ? Math.max(0, Math.ceil((endsAt - now) / 1000))
+    : 0;
+
+  useEffect(() => {
+    if (endsAt && secondsLeft === 0 && firedEndsAtRef.current !== endsAt) {
+      firedEndsAtRef.current = endsAt;
+      playChime();
+      setDoneBanner(true);
+      onStop();
+      const t = setTimeout(() => setDoneBanner(false), 3200);
       return () => clearTimeout(t);
     }
-    prevRef.current = secondsLeft;
-  }, [secondsLeft]);
+  }, [endsAt, secondsLeft, onStop]);
 
-  const mins = Math.floor(secondsLeft / 60);
-  const secs = String(secondsLeft % 60).padStart(2, "0");
-  const progress =
-    totalSeconds > 0 ? Math.max(0, Math.min(1, secondsLeft / totalSeconds)) : 0;
-
-  if (secondsLeft === 0 && !isRunning && !finishedFlash) {
+  if (doneBanner) {
     return (
-      <div className="card-surface px-3.5 py-2.5 flex items-center justify-between gap-2">
+      <div className="rounded-2xl px-4 py-3 bg-[#34C759] text-white flex items-center justify-between shadow-sm">
+        <span className="text-sm font-semibold">
+          Recupero finito · Pronto per la prossima serie
+        </span>
+        <button
+          type="button"
+          onClick={() => setDoneBanner(false)}
+          aria-label="Chiudi avviso"
+          className="p-1 rounded-full bg-white/20"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+    );
+  }
+
+  if (!endsAt || secondsLeft <= 0) {
+    return (
+      <div className="flex items-center justify-between px-3.5 py-2 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)]">
         <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
-          <Timer className="w-4 h-4 text-[#007AFF]" />
-          <span>Recupero rapido</span>
+          <Timer className="w-4 h-4 text-[var(--accent-primary)]" />
+          <span>Timer</span>
         </div>
         <div className="flex items-center gap-1.5">
           {[90, 120, 180].map((sec) => (
@@ -81,7 +109,7 @@ export function RestTimerBar({
               key={sec}
               type="button"
               onClick={() => onStartPreset(sec)}
-              className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[var(--bg-subtle)] text-[var(--text-primary)] active:scale-95 transition"
+              className="px-3 py-1 rounded-full text-xs font-semibold bg-[var(--bg-subtle)] text-[var(--text-primary)] active:scale-95 transition tabular-nums"
             >
               {sec === 90 ? "1:30" : sec === 120 ? "2:00" : "3:00"}
             </button>
@@ -91,71 +119,53 @@ export function RestTimerBar({
     );
   }
 
+  const mins = Math.floor(secondsLeft / 60);
+  const secs = String(secondsLeft % 60).padStart(2, "0");
+  const progress =
+    totalSeconds > 0 ? Math.max(0, Math.min(1, secondsLeft / totalSeconds)) : 0;
+
   return (
-    <div
-      className={`rounded-2xl px-3.5 py-2.5 shadow-lg border transition-colors ${
-        finishedFlash
-          ? "bg-[#34C759] text-white border-[#34C759]"
-          : "bg-[#1C1C1E] text-white border-white/10"
-      }`}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="text-[11px] uppercase tracking-wider opacity-75 truncate">
-            {finishedFlash ? "Recupero completato — Tocca a te!" : label || "Timer Recupero"}
-          </div>
-          <div className="text-2xl font-bold tabular-nums leading-tight">
+    <div className="rounded-2xl px-4 py-2.5 bg-[#161618] text-white border border-white/10 shadow-md">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-baseline gap-2.5">
+          <span className="text-2xl font-bold tabular-nums tracking-tight">
             {mins}:{secs}
-          </div>
+          </span>
+          <span className="text-xs text-white/60 font-medium">Recupero</span>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => onAddSeconds(-30)}
-            className="px-2.5 py-1.5 rounded-xl bg-white/15 text-xs font-semibold active:scale-95"
+            onClick={() => onAdjustSeconds(-30)}
+            className="px-2.5 py-1.5 rounded-xl bg-white/12 text-xs font-semibold active:scale-95 tabular-nums"
           >
             -30s
           </button>
           <button
             type="button"
-            onClick={() => onAddSeconds(30)}
-            className="px-2.5 py-1.5 rounded-xl bg-white/15 text-xs font-semibold flex items-center gap-0.5 active:scale-95"
+            onClick={() => onAdjustSeconds(30)}
+            className="px-2.5 py-1.5 rounded-xl bg-white/12 text-xs font-semibold flex items-center gap-0.5 active:scale-95 tabular-nums"
           >
             <Plus className="w-3 h-3" />
             30s
           </button>
           <button
             type="button"
-            onClick={onTogglePause}
-            aria-label={isRunning ? "Pausa" : "Riprendi"}
-            className="p-2 rounded-xl bg-white/15 active:scale-95"
-          >
-            {isRunning ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-          </button>
-          <button
-            type="button"
             onClick={onStop}
-            aria-label="Salta recupero"
-            className="p-2 rounded-xl bg-white/15 active:scale-95"
+            className="px-3 py-1.5 rounded-xl bg-white/20 text-xs font-semibold active:scale-95"
           >
-            {finishedFlash ? (
-              <RotateCcw className="w-4 h-4" />
-            ) : (
-              <SkipForward className="w-4 h-4" />
-            )}
+            Salta
           </button>
         </div>
       </div>
 
-      {!finishedFlash && (
-        <div className="mt-2 h-1 w-full rounded-full bg-white/15 overflow-hidden">
-          <div
-            className="h-full bg-[#34C759] transition-all duration-300"
-            style={{ width: `${progress * 100}%` }}
-          />
-        </div>
-      )}
+      <div className="mt-2 h-1 w-full rounded-full bg-white/15 overflow-hidden">
+        <div
+          className="h-full bg-[#34C759] transition-all duration-300"
+          style={{ width: `${progress * 100}%` }}
+        />
+      </div>
     </div>
   );
 }

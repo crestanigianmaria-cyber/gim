@@ -12,6 +12,7 @@ import React, {
 import seedProtocol from "@/data/seed-protocol.json";
 import {
   CHEF_RECIPES,
+  createDefaultWeeklyChefPlan,
   generateWeeklyChefPlan,
   pickAlternativeRecipe,
 } from "@/data/chef-recipes";
@@ -40,6 +41,7 @@ import type {
 } from "@/types/app";
 
 const STORAGE_KEY = "gfit_app_state_v1";
+const SEED_EPOCH = "1970-01-01T00:00:00.000Z";
 
 export type SyncStatus =
   | "local"
@@ -61,7 +63,8 @@ function createInitialState(): AppState {
 
   return {
     version: 1,
-    updatedAt: new Date().toISOString(),
+    // Epoch 0 so a fresh device never overwrites an existing Supabase cloud record!
+    updatedAt: SEED_EPOCH,
     theme: "light",
     activeMicrocycleId: seed.microcycles[0]?.id || "week-1",
     athlete: {
@@ -78,7 +81,7 @@ function createInitialState(): AppState {
     activeDraft: null,
     macroDays: {},
     customRecipes: [],
-    chefPlan: generateWeeklyChefPlan(CHEF_RECIPES),
+    chefPlan: createDefaultWeeklyChefPlan(),
     weighIns: [],
   };
 }
@@ -89,6 +92,7 @@ function mergeHydratedState(raw: Partial<AppState> | null): AppState {
   return {
     ...base,
     ...raw,
+    updatedAt: raw.updatedAt || SEED_EPOCH,
     athlete: {
       ...base.athlete,
       ...(raw.athlete || {}),
@@ -120,8 +124,12 @@ type AppContextValue = {
   resolvedTheme: "light" | "dark";
   allRecipes: ChefRecipe[];
   syncStatus: SyncStatus;
+  syncError: string | null;
+  lastSyncedAt: string | null;
   userEmail: string | null;
   supabaseEnabled: boolean;
+  lastCompletedWorkout: WorkoutLog | null;
+  dismissCompletedSummary: () => void;
   setTheme: (theme: ThemeMode) => void;
   setActiveMicrocycle: (microcycleId: string) => void;
   startWorkout: (microcycleId: string, session: ProgramSession) => void;
@@ -194,9 +202,18 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(
     isSupabaseConfigured() ? "auth_needed" : "local"
   );
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
+  const [lastCompletedWorkout, setLastCompletedWorkout] =
+    useState<WorkoutLog | null>(null);
 
+  const stateRef = useRef<AppState>(state);
+  stateRef.current = state;
+
+  const cloudHydratedRef = useRef<boolean>(false);
+  const skipNextPushRef = useRef<boolean>(false);
   const pushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const supabaseEnabled = isSupabaseConfigured();
 
@@ -206,7 +223,9 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<AppState>;
-        setState(mergeHydratedState(parsed));
+        const hydrated = mergeHydratedState(parsed);
+        stateRef.current = hydrated;
+        setState(hydrated);
       }
     } catch {
       // ignore corrupted storage
@@ -247,35 +266,124 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, [mounted, state]);
 
-  const pullCloudState = useCallback(async (uid: string) => {
-    const sb = getSupabaseClient();
-    if (!sb) return;
-    setSyncStatus("syncing");
-    try {
-      const { data, error } = await sb
-        .from("user_app_state")
-        .select("state, updated_at")
-        .eq("user_id", uid)
-        .maybeSingle();
+  const pushToCloud = useCallback(
+    async (nextState: AppState, uid: string) => {
+      const sb = getSupabaseClient();
+      if (!sb) return;
+      setSyncStatus("syncing");
+      setSyncError(null);
+      try {
+        const stamp =
+          nextState.updatedAt === SEED_EPOCH
+            ? new Date().toISOString()
+            : nextState.updatedAt;
 
-      if (error) throw error;
+        const { error } = await sb.from("user_app_state").upsert(
+          {
+            user_id: uid,
+            state: { ...nextState, updatedAt: stamp },
+            updated_at: stamp,
+          },
+          { onConflict: "user_id" }
+        );
+        if (error) throw error;
 
-      if (data?.state) {
-        const cloudState = data.state as Partial<AppState>;
-        setState((local) => {
-          const cloudTime = Date.parse(cloudState.updatedAt || data.updated_at || "0");
-          const localTime = Date.parse(local.updatedAt || "0");
-          if (cloudTime > localTime) {
-            return mergeHydratedState(cloudState);
-          }
-          return local;
-        });
+        // Also sync today's normalized macro_days row if entries exist
+        const today = getTodayIso();
+        const todayMacro = nextState.macroDays[today];
+        if (todayMacro) {
+          const totals = todayMacro.entries.reduce(
+            (acc, e) => ({
+              protein: acc.protein + e.protein,
+              carbs: acc.carbs + e.carbs,
+              fat: acc.fat + e.fat,
+              kcal: acc.kcal + e.kcal,
+            }),
+            { protein: 0, carbs: 0, fat: 0, kcal: 0 }
+          );
+          await sb.from("macro_days").upsert(
+            {
+              user_id: uid,
+              date: today,
+              profile_id: todayMacro.profileId,
+              protein: totals.protein,
+              carbs: totals.carbs,
+              fat: totals.fat,
+              kcal: totals.kcal,
+              payload: todayMacro,
+              updated_at: stamp,
+            },
+            { onConflict: "user_id,date" }
+          );
+        }
+
+        setSyncStatus("synced");
+        setLastSyncedAt(new Date().toISOString());
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Errore connessione Supabase";
+        setSyncError(msg);
+        setSyncStatus("offline");
       }
-      setSyncStatus("synced");
-    } catch {
-      setSyncStatus("offline");
-    }
-  }, []);
+    },
+    []
+  );
+
+  const pullCloudState = useCallback(
+    async (uid: string) => {
+      const sb = getSupabaseClient();
+      if (!sb) return;
+      cloudHydratedRef.current = false;
+      setSyncStatus("syncing");
+      setSyncError(null);
+      try {
+        const { data, error } = await sb
+          .from("user_app_state")
+          .select("state, updated_at")
+          .eq("user_id", uid)
+          .maybeSingle();
+
+        if (error) throw error;
+
+        if (data?.state) {
+          const cloudState = data.state as Partial<AppState>;
+          const cloudTime = Date.parse(
+            cloudState.updatedAt || data.updated_at || SEED_EPOCH
+          );
+          const localTime = Date.parse(stateRef.current.updatedAt || SEED_EPOCH);
+
+          if (cloudTime >= localTime) {
+            const merged = mergeHydratedState({
+              ...cloudState,
+              updatedAt: cloudState.updatedAt || data.updated_at || new Date().toISOString(),
+            });
+            skipNextPushRef.current = true;
+            stateRef.current = merged;
+            setState(merged);
+            cloudHydratedRef.current = true;
+            setSyncStatus("synced");
+            setLastSyncedAt(new Date().toISOString());
+            return;
+          }
+          // Local is genuinely newer -> push local up to cloud
+          cloudHydratedRef.current = true;
+          await pushToCloud(stateRef.current, uid);
+          return;
+        }
+
+        // First-ever cloud login for this user: initialize cloud record
+        cloudHydratedRef.current = true;
+        await pushToCloud(stateRef.current, uid);
+      } catch (err) {
+        cloudHydratedRef.current = true;
+        const msg =
+          err instanceof Error ? err.message : "Impossibile leggere dal cloud";
+        setSyncError(msg);
+        setSyncStatus("offline");
+      }
+    },
+    [pushToCloud]
+  );
 
   // Supabase auth session listener
   useEffect(() => {
@@ -294,6 +402,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       } else {
         setUserId(null);
         setUserEmail(null);
+        cloudHydratedRef.current = false;
         setSyncStatus("auth_needed");
       }
     });
@@ -307,6 +416,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       } else {
         setUserId(null);
         setUserEmail(null);
+        cloudHydratedRef.current = false;
         setSyncStatus("auth_needed");
       }
     });
@@ -316,36 +426,20 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     };
   }, [pullCloudState]);
 
-  const pushToCloud = useCallback(
-    async (nextState: AppState, uid: string) => {
-      const sb = getSupabaseClient();
-      if (!sb) return;
-      setSyncStatus("syncing");
-      try {
-        const { error } = await sb.from("user_app_state").upsert(
-          {
-            user_id: uid,
-            state: nextState,
-            updated_at: nextState.updatedAt,
-          },
-          { onConflict: "user_id" }
-        );
-        if (error) throw error;
-        setSyncStatus("synced");
-      } catch {
-        setSyncStatus("offline");
-      }
-    },
-    []
-  );
-
-  // Debounced cloud sync on state updates
+  // Debounced cloud sync on user mutations only (never before initial cloud pull)
   useEffect(() => {
     if (!mounted || !userId || !supabaseEnabled) return;
+    if (!cloudHydratedRef.current) return;
+    if (skipNextPushRef.current) {
+      skipNextPushRef.current = false;
+      return;
+    }
+    if (state.updatedAt === SEED_EPOCH) return;
+
     if (pushTimerRef.current) clearTimeout(pushTimerRef.current);
     pushTimerRef.current = setTimeout(() => {
       pushToCloud(state, userId);
-    }, 1400);
+    }, 1200);
     return () => {
       if (pushTimerRef.current) clearTimeout(pushTimerRef.current);
     };
@@ -354,10 +448,12 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const commit = useCallback((updater: (prev: AppState) => AppState) => {
     setState((prev) => {
       const next = updater(prev);
-      return {
+      const stamped: AppState = {
         ...next,
         updatedAt: new Date().toISOString(),
       };
+      stateRef.current = stamped;
+      return stamped;
     });
   }, []);
 
@@ -365,6 +461,10 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     () => [...state.customRecipes, ...CHEF_RECIPES],
     [state.customRecipes]
   );
+
+  const dismissCompletedSummary = useCallback(() => {
+    setLastCompletedWorkout(null);
+  }, []);
 
   const setTheme = useCallback(
     (theme: ThemeMode) => commit((s) => ({ ...s, theme })),
@@ -379,9 +479,9 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
 
   const startWorkout = useCallback(
     (microcycleId: string, session: ProgramSession) => {
+      setLastCompletedWorkout(null);
       commit((s) => {
         const mc = s.microcycles.find((m) => m.id === microcycleId);
-        // Find previous log for each exercise to pre-fill helpful weights
         const lastLogByExercise = new Map<string, SetLog[]>();
         for (const wLog of s.workoutLogs) {
           for (const ex of wLog.exercises) {
@@ -567,71 +667,95 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       outcome?: WorkoutLog["outcome"];
       notes?: string;
     }): WorkoutLog | null => {
-      let createdLog: WorkoutLog | null = null;
-      commit((s) => {
-        if (!s.activeDraft) return s;
-        const draft = s.activeDraft;
-        const end = new Date();
-        const startMs = Date.parse(draft.startedAt) || end.getTime();
-        const durationMinutes = Math.max(
-          1,
-          Math.round((end.getTime() - startMs) / 60000)
-        );
+      const current = stateRef.current;
+      const draft = current.activeDraft;
+      if (!draft) return null;
 
-        let totalTonnage = 0;
-        let completedSets = 0;
-        for (const ex of draft.exercises) {
-          for (const st of ex.sets) {
-            if (st.completed) {
-              completedSets += 1;
-              totalTonnage += (st.weight || 0) * (st.reps || 0);
-            }
+      const end = new Date();
+      const startMs = Date.parse(draft.startedAt) || end.getTime();
+      const durationMinutes = Math.max(
+        1,
+        Math.round((end.getTime() - startMs) / 60000)
+      );
+
+      let totalTonnage = 0;
+      let completedSets = 0;
+      for (const ex of draft.exercises) {
+        for (const st of ex.sets) {
+          if (st.completed) {
+            completedSets += 1;
+            totalTonnage += (st.weight || 0) * (st.reps || 0);
           }
         }
+      }
 
-        createdLog = {
-          id: `wlog-${Date.now()}`,
-          microcycleId: draft.microcycleId,
-          microcycleLabel: draft.microcycleLabel,
-          sessionId: draft.sessionId,
-          sessionTitle: draft.sessionTitle,
-          startedAt: draft.startedAt,
-          completedAt: end.toISOString(),
-          durationMinutes,
-          totalTonnage: Math.round(totalTonnage),
-          completedSets,
-          difficulty: meta?.difficulty,
-          outcome: meta?.outcome,
-          notes: meta?.notes,
-          exercises: draft.exercises,
-        };
+      const createdLog: WorkoutLog = {
+        id: `wlog-${Date.now()}`,
+        microcycleId: draft.microcycleId,
+        microcycleLabel: draft.microcycleLabel,
+        sessionId: draft.sessionId,
+        sessionTitle: draft.sessionTitle,
+        startedAt: draft.startedAt,
+        completedAt: end.toISOString(),
+        durationMinutes,
+        totalTonnage: Math.round(totalTonnage),
+        completedSets,
+        difficulty: meta?.difficulty,
+        outcome: meta?.outcome,
+        notes: meta?.notes,
+        exercises: draft.exercises,
+      };
 
-        // Also push to normalized workout_logs if signed in
-        const sb = getSupabaseClient();
-        if (sb && userId) {
-          sb.from("workout_logs")
-            .upsert({
-              id: createdLog.id,
-              user_id: userId,
-              microcycle_id: createdLog.microcycleId,
-              session_id: createdLog.sessionId,
-              session_title: createdLog.sessionTitle,
-              completed_at: createdLog.completedAt,
-              duration_minutes: createdLog.durationMinutes,
-              total_tonnage: createdLog.totalTonnage,
-              difficulty: createdLog.difficulty ?? null,
-              notes: createdLog.notes ?? null,
-              payload: createdLog,
-            })
-            .then(() => {});
+      // Update app state cleanly without side effects inside updater
+      commit((s) => {
+        const nextLogs = [createdLog, ...s.workoutLogs];
+        // Auto-advance microcycle if all sessions in current week are now completed
+        let nextMcId = s.activeMicrocycleId;
+        const mcIdx = s.microcycles.findIndex((m) => m.id === draft.microcycleId);
+        const mc = mcIdx >= 0 ? s.microcycles[mcIdx] : undefined;
+        if (mc && mcIdx < s.microcycles.length - 1) {
+          const doneIds = new Set(
+            nextLogs
+              .filter((l) => l.microcycleId === mc.id)
+              .map((l) => l.sessionId)
+          );
+          if (mc.sessions.every((sess) => doneIds.has(sess.id))) {
+            nextMcId = s.microcycles[mcIdx + 1].id;
+          }
         }
 
         return {
           ...s,
+          activeMicrocycleId: nextMcId,
           activeDraft: null,
-          workoutLogs: [createdLog, ...s.workoutLogs],
+          workoutLogs: nextLogs,
         };
       });
+
+      setLastCompletedWorkout(createdLog);
+
+      // Push normalized workout_logs record cleanly outside state updater
+      const sb = getSupabaseClient();
+      if (sb && userId) {
+        sb.from("workout_logs")
+          .upsert({
+            id: createdLog.id,
+            user_id: userId,
+            microcycle_id: createdLog.microcycleId,
+            session_id: createdLog.sessionId,
+            session_title: createdLog.sessionTitle,
+            completed_at: createdLog.completedAt,
+            duration_minutes: createdLog.durationMinutes,
+            total_tonnage: createdLog.totalTonnage,
+            difficulty: createdLog.difficulty ?? null,
+            notes: createdLog.notes ?? null,
+            payload: createdLog,
+          })
+          .then(({ error }) => {
+            if (error) setSyncError(error.message);
+          });
+      }
+
       return createdLog;
     },
     [commit, userId]
@@ -1004,12 +1128,12 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
 
   const forceSyncNow = useCallback(async () => {
     if (!userId) return;
-    await pushToCloud(state, userId);
-  }, [pushToCloud, state, userId]);
+    await pushToCloud(stateRef.current, userId);
+  }, [pushToCloud, userId]);
 
   const exportBackupJson = useCallback(
-    () => JSON.stringify(state, null, 2),
-    [state]
+    () => JSON.stringify(stateRef.current, null, 2),
+    []
   );
 
   const importBackupJson = useCallback(
@@ -1031,8 +1155,12 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     resolvedTheme,
     allRecipes,
     syncStatus,
+    syncError,
+    lastSyncedAt,
     userEmail,
     supabaseEnabled,
+    lastCompletedWorkout,
+    dismissCompletedSummary,
     setTheme,
     setActiveMicrocycle,
     startWorkout,

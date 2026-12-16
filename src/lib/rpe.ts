@@ -11,7 +11,8 @@ export function mround(value: number, step = 2.5): number {
 /**
  * Computes estimated 1RM using the PT's RPE table from Parco Esercizi,
  * rounded to nearest 2.5 kg just like Excel (`MROUND(load/VLOOKUP(...), 2.5)`).
- * Falls back to Epley with RPE adjustment when reps > 12 or RPE is outside table.
+ * Interpolates RPE 9.5 cleanly between 9 and 10, and falls back to RPE-adjusted Epley
+ * when reps > 12 or RPE is outside the table.
  */
 export function calculateE1RM(
   loadKg: number,
@@ -19,7 +20,12 @@ export function calculateE1RM(
   rpe: number | null | undefined,
   rpeTable: RpeTable
 ): number | null {
-  if (!Number.isFinite(loadKg) || loadKg <= 0 || !Number.isFinite(reps) || reps <= 0) {
+  if (
+    !Number.isFinite(loadKg) ||
+    loadKg <= 0 ||
+    !Number.isFinite(reps) ||
+    reps <= 0
+  ) {
     return null;
   }
 
@@ -33,6 +39,19 @@ export function calculateE1RM(
     const pct = row[String(cleanReps)];
     if (pct && pct > 0) {
       return mround(loadKg / pct, 2.5);
+    }
+  }
+
+  // Linear interpolation for half-step RPE not explicitly in table (e.g. 9.5 between 9 and 10)
+  if (cleanReps >= 1 && cleanReps <= 12) {
+    const lowKey = String(Math.floor(effectiveRpe));
+    const highKey = String(Math.ceil(effectiveRpe));
+    const lowPct = rpeTable[lowKey]?.[String(cleanReps)];
+    const highPct = rpeTable[highKey]?.[String(cleanReps)];
+    if (lowPct && highPct && lowKey !== highKey) {
+      const t = effectiveRpe - Math.floor(effectiveRpe);
+      const interp = lowPct + (highPct - lowPct) * t;
+      if (interp > 0) return mround(loadKg / interp, 2.5);
     }
   }
 
@@ -108,6 +127,6 @@ export function getTodayIso(): string {
 export function isWeekendDay(dateIso = getTodayIso()): boolean {
   const [y, m, d] = dateIso.split("-").map(Number);
   const dt = new Date(y, (m || 1) - 1, d || 1);
-  const dow = dt.getDay(); // 0=Sun, 5=Fri, 6=Sat (Excel: 4 weekday Lun-Gio, 3 weekend Ven-Dom)
+  const dow = dt.getDay(); // 0=Sun, 5=Fri, 6=Sat (4 weekday Lun-Gio, 3 weekend Ven-Dom)
   return dow === 5 || dow === 6 || dow === 0;
 }

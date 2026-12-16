@@ -24,11 +24,15 @@ export default function HomePage() {
     }
   };
 
+  const inFocusedPlayer =
+    activeTab === "palestra" && Boolean(state.activeDraft);
+
   return (
     <AppShell
       activeTab={activeTab}
       onSelectTab={setActiveTab}
       hasActiveWorkout={Boolean(state.activeDraft)}
+      hideChrome={inFocusedPlayer}
       onResumeWorkout={() => setActiveTab("palestra")}
     >
       {activeTab === "oggi" && (
@@ -37,7 +41,9 @@ export default function HomePage() {
           onStartNextWorkout={handleStartNextWorkout}
         />
       )}
-      {activeTab === "palestra" && <PalestraView />}
+      {activeTab === "palestra" && (
+        <PalestraView onMinimizePlayer={() => setActiveTab("oggi")} />
+      )}
       {activeTab === "dieta" && <DietaChefView />}
       {activeTab === "progressi" && <ProgressiView />}
     </AppShell>

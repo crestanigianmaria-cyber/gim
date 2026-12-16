@@ -14,16 +14,19 @@ import {
 } from "recharts";
 import {
   BookOpen,
+  ChevronRight,
   Cloud,
   Download,
   LogOut,
   RefreshCw,
   Scale,
+  Sliders,
   Smartphone,
   Upload,
 } from "lucide-react";
 import { calculateWeeklyVolume } from "@/lib/rpe";
 import { useAppStore } from "@/lib/store";
+import { BottomSheet } from "@/components/BottomSheet";
 import { ExerciseLibraryModal } from "@/components/ExerciseLibraryModal";
 import type { ThemeMode } from "@/types/app";
 
@@ -32,6 +35,8 @@ export function ProgressiView() {
     state,
     mounted,
     syncStatus,
+    syncError,
+    lastSyncedAt,
     userEmail,
     supabaseEnabled,
     setTheme,
@@ -48,23 +53,20 @@ export function ProgressiView() {
 
   const [selectedExerciseId, setSelectedExerciseId] = useState<string>("");
   const [showLibrary, setShowLibrary] = useState(false);
+  const [showCloudSheet, setShowCloudSheet] = useState(false);
+  const [showMacrosSheet, setShowMacrosSheet] = useState(false);
+  const [showWeightSheet, setShowWeightSheet] = useState(false);
+  const [showInstallSheet, setShowInstallSheet] = useState(false);
 
-  // Optional weight update
   const [weightInput, setWeightInput] = useState(
     String(state.athlete.weightKg || 80)
   );
-  const [weightSavedMsg, setWeightSavedMsg] = useState(false);
-
-  // Cloud auth form
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [authMsg, setAuthMsg] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
-
-  // Backup import
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
 
-  // Logged exercises for e1RM chart
   const loggedExercises = useMemo(() => {
     const map = new Map<string, string>();
     for (const w of state.workoutLogs) {
@@ -81,7 +83,7 @@ export function ProgressiView() {
 
   const e1rmSeries = useMemo(() => {
     if (!activeExChartId) return [];
-    const pts: Array<{ date: string; e1rm: number; tonnage: number }> = [];
+    const pts: Array<{ date: string; e1rm: number }> = [];
     const chrono = [...state.workoutLogs].reverse();
     for (const w of chrono) {
       const ex = w.exercises.find((e) => e.exerciseId === activeExChartId);
@@ -89,14 +91,12 @@ export function ProgressiView() {
       const done = ex.sets.filter((s) => s.completed && s.e1rm);
       if (done.length === 0) continue;
       const best = Math.max(...done.map((s) => s.e1rm || 0));
-      const ton = done.reduce((a, s) => a + s.weight * s.reps, 0);
       pts.push({
         date: new Date(w.completedAt).toLocaleDateString("it-IT", {
           day: "2-digit",
           month: "2-digit",
         }),
         e1rm: best,
-        tonnage: Math.round(ton),
       });
     }
     return pts;
@@ -109,10 +109,12 @@ export function ProgressiView() {
   const volumeData = useMemo(
     () =>
       activeMc
-        ? calculateWeeklyVolume(activeMc).slice(0, 8).map((v) => ({
-            muscle: v.muscle.replace("Deltoide ", "Delt. "),
-            sets: v.sets,
-          }))
+        ? calculateWeeklyVolume(activeMc)
+            .slice(0, 7)
+            .map((v) => ({
+              muscle: v.muscle.replace("Deltoide ", "Delt. "),
+              sets: v.sets,
+            }))
         : [],
     [activeMc]
   );
@@ -151,38 +153,41 @@ export function ProgressiView() {
     setAuthMsg(
       err ||
         (mode === "signup"
-          ? "Account creato! Controlla l'email se è attiva la conferma."
-          : "Accesso riuscito!")
+          ? "Account creato! Se richiesta, conferma l'email poi accedi."
+          : "Accesso effettuato! Sincronizzazione attiva.")
     );
   };
 
+  const cloudStatusLabel = !supabaseEnabled
+    ? "Locale"
+    : userEmail
+    ? syncStatus === "synced"
+      ? "Sincronizzato"
+      : syncStatus === "syncing"
+      ? "Sync…"
+      : "Offline"
+    : "Accedi";
+
   return (
-    <div className="space-y-4">
-      <header className="pt-1 flex items-center justify-between gap-2">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Progressi</h1>
-          <p className="text-xs text-[var(--text-secondary)]">
-            Forza, volume settimanale e impostazioni cloud
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setShowLibrary(true)}
-          className="px-3 py-1.5 rounded-full card-surface text-xs font-semibold text-[#007AFF] flex items-center gap-1"
-        >
-          <BookOpen className="w-3.5 h-3.5" /> Esercizi
-        </button>
+    <div className="space-y-5">
+      <header className="pt-1">
+        <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-tertiary)]">
+          Andamento & Impostazioni
+        </p>
+        <h1 className="text-[28px] font-bold tracking-tight leading-tight mt-0.5">
+          Progressi
+        </h1>
       </header>
 
-      {/* e1RM Strength Chart */}
-      <section className="card-surface p-4 space-y-3">
+      {/* Strength Progression Card */}
+      <section className="card-surface p-5 space-y-3.5">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-base font-bold">Andamento Forza (e1RM)</h2>
+          <h2 className="text-[17px] font-bold tracking-tight">Forza (e1RM)</h2>
           {loggedExercises.length > 0 && (
             <select
               value={activeExChartId}
               onChange={(e) => setSelectedExerciseId(e.target.value)}
-              className="max-w-[175px] px-2.5 py-1 rounded-xl bg-[var(--bg-subtle)] text-xs font-semibold outline-none truncate"
+              className="max-w-[180px] h-9 px-2.5 rounded-xl bg-[var(--bg-subtle)] text-xs font-semibold outline-none truncate"
             >
               {loggedExercises.map((ex) => (
                 <option key={ex.id} value={ex.id}>
@@ -194,10 +199,10 @@ export function ProgressiView() {
         </div>
 
         {mounted && e1rmSeries.length > 0 ? (
-          <div className="h-52 w-full">
+          <div className="h-48 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={e1rmSeries}>
-                <CartesianGrid strokeDasharray="3 3" opacity={0.18} />
+                <CartesianGrid strokeDasharray="3 3" opacity={0.14} />
                 <XAxis dataKey="date" tick={{ fontSize: 11 }} />
                 <YAxis tick={{ fontSize: 11 }} domain={["auto", "auto"]} />
                 <Tooltip />
@@ -206,59 +211,49 @@ export function ProgressiView() {
                   dataKey="e1rm"
                   name="e1RM (kg)"
                   stroke="#007AFF"
-                  strokeWidth={3}
-                  dot={{ r: 4 }}
+                  strokeWidth={2.5}
+                  dot={{ r: 3.5 }}
                 />
               </LineChart>
             </ResponsiveContainer>
           </div>
         ) : (
-          <div className="card-elevated p-4 text-xs text-[var(--text-secondary)] space-y-2">
-            <p>
-              Completa la tua prima sessione nella tab <strong>Palestra</strong>{" "}
-              per vedere qui i grafici di progressione `e1RM`.
+          <div className="space-y-3">
+            <p className="text-xs text-[var(--text-secondary)]">
+              Completa una sessione in Palestra per visualizzare il grafico nel
+              tempo. 1RM di partenza dal tuo protocollo:
             </p>
-            <div className="pt-1 border-t border-[var(--border-subtle)]">
-              <div className="font-semibold text-[var(--text-primary)] mb-1">
-                1RM di Riferimento (dal tuo Excel PT):
-              </div>
-              <div className="grid grid-cols-2 gap-1.5">
-                {state.athlete.referenceLifts
-                  .filter((r) => r.e1rm)
-                  .map((r) => (
-                    <div
-                      key={r.pattern}
-                      className="bg-[var(--bg-card)] px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)]"
-                    >
-                      <div className="text-[10px] text-[var(--text-tertiary)]">
-                        {r.pattern}
-                      </div>
-                      <div className="text-xs font-bold tabular-nums">
-                        {r.e1rm} kg
-                      </div>
+            <div className="grid grid-cols-2 gap-2">
+              {state.athlete.referenceLifts
+                .filter((r) => r.e1rm)
+                .map((r) => (
+                  <div key={r.pattern} className="card-elevated px-3 py-2.5">
+                    <div className="text-[11px] text-[var(--text-tertiary)]">
+                      {r.pattern}
                     </div>
-                  ))}
-              </div>
+                    <div className="text-sm font-bold tabular-nums mt-0.5">
+                      {r.e1rm} kg
+                    </div>
+                  </div>
+                ))}
             </div>
           </div>
         )}
       </section>
 
       {/* Weekly Volume Bar Chart */}
-      <section className="card-surface p-4 space-y-2.5">
+      <section className="card-surface p-5 space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-bold">
-            Volume Muscolare · {activeMc?.shortLabel}
+          <h2 className="text-[17px] font-bold tracking-tight">
+            Volume · {activeMc?.shortLabel}
           </h2>
-          <span className="text-xs text-[var(--text-secondary)]">
-            Serie / settimana
-          </span>
+          <span className="text-xs text-[var(--text-tertiary)]">Serie/sett</span>
         </div>
         {mounted && volumeData.length > 0 && (
-          <div className="h-52 w-full">
+          <div className="h-44 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={volumeData}>
-                <CartesianGrid strokeDasharray="3 3" opacity={0.15} />
+                <CartesianGrid strokeDasharray="3 3" opacity={0.12} />
                 <XAxis dataKey="muscle" tick={{ fontSize: 10 }} />
                 <YAxis tick={{ fontSize: 11 }} />
                 <Tooltip />
@@ -276,21 +271,21 @@ export function ProgressiView() {
 
       {/* Recent Workouts */}
       {state.workoutLogs.length > 0 && (
-        <section className="card-surface p-4 space-y-2.5">
-          <h2 className="text-base font-bold">
-            Ultime Sessioni ({state.workoutLogs.length})
+        <section className="space-y-2">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-tertiary)] px-1">
+            Ultime Sessioni
           </h2>
-          <div className="space-y-2">
-            {state.workoutLogs.slice(0, 6).map((w) => (
+          <div className="ios-grouped">
+            {state.workoutLogs.slice(0, 5).map((w) => (
               <div
                 key={w.id}
-                className="card-elevated px-3 py-2.5 flex items-center justify-between gap-2"
+                className="ios-row px-4 py-3 flex items-center justify-between gap-2"
               >
                 <div>
-                  <div className="text-xs font-bold">
+                  <div className="text-sm font-semibold">
                     {w.microcycleLabel} · {w.sessionTitle}
                   </div>
-                  <div className="text-[11px] text-[var(--text-tertiary)]">
+                  <div className="text-xs text-[var(--text-tertiary)]">
                     {new Date(w.completedAt).toLocaleDateString("it-IT", {
                       day: "numeric",
                       month: "short",
@@ -298,143 +293,341 @@ export function ProgressiView() {
                     · {w.durationMinutes} min · {w.completedSets} serie
                   </div>
                 </div>
-                <div className="text-xs font-bold tabular-nums text-[#34C759]">
+                <span className="text-xs font-bold tabular-nums text-[#34C759]">
                   {w.totalTonnage} kg
-                </div>
+                </span>
               </div>
             ))}
           </div>
         </section>
       )}
 
-      {/* Optional Weight Card (No nagging) */}
-      <section className="card-surface p-4 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Scale className="w-4 h-4 text-[#FF9F0A]" />
-            <div>
-              <h2 className="text-sm font-bold">Peso Corporeo (Facoltativo)</h2>
-              <p className="text-[11px] text-[var(--text-secondary)]">
-                Attuale: <strong>{state.athlete.weightKg} kg</strong> · Nessun
-                promemoria invadente
-              </p>
-            </div>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <input
-            type="number"
-            step="0.1"
-            value={weightInput}
-            onChange={(e) => setWeightInput(e.target.value)}
-            className="w-24 px-3 py-2 rounded-xl bg-[var(--bg-subtle)] text-sm font-bold tabular-nums text-center outline-none"
-          />
+      {/* iOS Grouped Settings List */}
+      <section className="space-y-2">
+        <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-tertiary)] px-1">
+          Impostazioni & Cloud
+        </h2>
+
+        <div className="ios-grouped">
+          {/* Cloud Sync */}
           <button
             type="button"
-            onClick={() => {
-              addWeighIn(Number(weightInput));
-              setWeightSavedMsg(true);
-              setTimeout(() => setWeightSavedMsg(false), 2000);
-            }}
-            className="px-4 py-2 rounded-xl bg-[#007AFF] text-white text-xs font-semibold"
+            onClick={() => setShowCloudSheet(true)}
+            className="ios-row w-full px-4 py-3.5 flex items-center justify-between text-left active:bg-[var(--bg-elevated)]"
           >
-            {weightSavedMsg ? "Aggiornato ✓" : "Aggiorna peso"}
-          </button>
-        </div>
-      </section>
-
-      {/* Preferences: Theme, Household, Macros */}
-      <section className="card-surface p-4 space-y-3.5">
-        <h2 className="text-base font-bold">Preferenze App</h2>
-
-        {/* Theme */}
-        <div>
-          <div className="text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
-            Aspetto grafico
-          </div>
-          <div className="grid grid-cols-3 gap-1.5">
-            {(
-              [
-                { key: "light", label: "Chiaro Fitness" },
-                { key: "dark", label: "Scuro OLED" },
-                { key: "system", label: "Sistema" },
-              ] as Array<{ key: ThemeMode; label: string }>
-            ).map((t) => (
-              <button
-                key={t.key}
-                type="button"
-                onClick={() => setTheme(t.key)}
-                className={`py-2 rounded-xl text-xs font-bold ${
-                  state.theme === t.key
-                    ? "bg-[#007AFF] text-white"
-                    : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+            <div className="flex items-center gap-3">
+              <Cloud className="w-5 h-5 text-[var(--accent-primary)]" />
+              <div>
+                <div className="text-sm font-semibold">Cloud Supabase</div>
+                {userEmail && (
+                  <div className="text-xs text-[var(--text-tertiary)] truncate max-w-[180px]">
+                    {userEmail}
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span
+                className={`text-xs font-semibold ${
+                  syncStatus === "synced"
+                    ? "text-[#34C759]"
+                    : syncStatus === "offline"
+                    ? "text-[#FF9500]"
+                    : "text-[var(--text-secondary)]"
                 }`}
               >
-                {t.label}
-              </button>
-            ))}
-          </div>
-        </div>
+                {cloudStatusLabel}
+              </span>
+              <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)]" />
+            </div>
+          </button>
 
-        {/* Household size */}
-        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
-          <div>
-            <div className="text-xs font-bold">Persone a tavola (Chef)</div>
-            <div className="text-[11px] text-[var(--text-secondary)]">
-              Scala automaticamente ingredienti e lista spesa
+          {/* Theme inline selector */}
+          <div className="ios-row px-4 py-3.5 flex items-center justify-between gap-2">
+            <span className="text-sm font-semibold">Aspetto</span>
+            <div className="inline-flex rounded-full p-0.5 bg-[var(--bg-subtle)]">
+              {(
+                [
+                  { key: "light", label: "Chiaro" },
+                  { key: "dark", label: "Scuro" },
+                  { key: "system", label: "Auto" },
+                ] as Array<{ key: ThemeMode; label: string }>
+              ).map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => setTheme(t.key)}
+                  className={`px-3 py-1 rounded-full text-xs font-semibold transition ${
+                    state.theme === t.key
+                      ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
+                      : "text-[var(--text-secondary)]"
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                updateHouseholdSize((state.athlete.householdSize || 5) - 1)
-              }
-              className="w-8 h-8 rounded-full bg-[var(--bg-subtle)] font-bold"
-            >
-              -
-            </button>
-            <span className="w-6 text-center text-sm font-bold tabular-nums">
-              {state.athlete.householdSize}
-            </span>
-            <button
-              type="button"
-              onClick={() =>
-                updateHouseholdSize((state.athlete.householdSize || 5) + 1)
-              }
-              className="w-8 h-8 rounded-full bg-[var(--bg-subtle)] font-bold"
-            >
-              +
-            </button>
-          </div>
+
+          {/* Macro & Household */}
+          <button
+            type="button"
+            onClick={() => setShowMacrosSheet(true)}
+            className="ios-row w-full px-4 py-3.5 flex items-center justify-between text-left active:bg-[var(--bg-elevated)]"
+          >
+            <div className="flex items-center gap-3">
+              <Sliders className="w-5 h-5 text-[#5E5CE6]" />
+              <span className="text-sm font-semibold">
+                Target Macro & Persone ({state.athlete.householdSize})
+              </span>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)]" />
+          </button>
+
+          {/* Optional Weight */}
+          <button
+            type="button"
+            onClick={() => setShowWeightSheet(true)}
+            className="ios-row w-full px-4 py-3.5 flex items-center justify-between text-left active:bg-[var(--bg-elevated)]"
+          >
+            <div className="flex items-center gap-3">
+              <Scale className="w-5 h-5 text-[#FF9500]" />
+              <span className="text-sm font-semibold">Peso (facoltativo)</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-semibold tabular-nums text-[var(--text-secondary)]">
+                {state.athlete.weightKg} kg
+              </span>
+              <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)]" />
+            </div>
+          </button>
+
+          {/* Exercise Library */}
+          <button
+            type="button"
+            onClick={() => setShowLibrary(true)}
+            className="ios-row w-full px-4 py-3.5 flex items-center justify-between text-left active:bg-[var(--bg-elevated)]"
+          >
+            <div className="flex items-center gap-3">
+              <BookOpen className="w-5 h-5 text-[#34C759]" />
+              <span className="text-sm font-semibold">Parco Esercizi</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-semibold tabular-nums text-[var(--text-secondary)]">
+                {state.exercises.length}
+              </span>
+              <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)]" />
+            </div>
+          </button>
+
+          {/* iPhone Install Guide */}
+          <button
+            type="button"
+            onClick={() => setShowInstallSheet(true)}
+            className="ios-row w-full px-4 py-3.5 flex items-center justify-between text-left active:bg-[var(--bg-elevated)]"
+          >
+            <div className="flex items-center gap-3">
+              <Smartphone className="w-5 h-5 text-[var(--text-secondary)]" />
+              <span className="text-sm font-semibold">Installa su iPhone</span>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)]" />
+          </button>
         </div>
 
-        {/* Editable Macro Targets */}
-        <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
-          <div className="text-xs font-bold">Target Macro (Feriale / Weekend)</div>
+        {/* Backup row */}
+        <div className="flex items-center gap-2 pt-1">
+          <button
+            type="button"
+            onClick={handleDownloadBackup}
+            className="flex-1 h-11 rounded-2xl card-surface text-xs font-semibold flex items-center justify-center gap-1.5"
+          >
+            <Download className="w-3.5 h-3.5" /> Esporta JSON
+          </button>
+          <label className="flex-1 h-11 rounded-2xl card-surface text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
+            <Upload className="w-3.5 h-3.5" /> Importa JSON
+            <input
+              type="file"
+              accept="application/json"
+              onChange={handleImportFile}
+              className="hidden"
+            />
+          </label>
+        </div>
+        {backupMsg && (
+          <p className="text-center text-xs font-semibold text-[#34C759]">
+            {backupMsg}
+          </p>
+        )}
+      </section>
+
+      {/* Cloud Supabase Sheet */}
+      <BottomSheet
+        open={showCloudSheet}
+        title="Cloud Sync Supabase"
+        subtitle={
+          supabaseEnabled
+            ? "Sincronizza automaticamente tra iPhone e PC"
+            : "Configura le variabili su Vercel per attivare il Cloud"
+        }
+        onClose={() => setShowCloudSheet(false)}
+      >
+        {supabaseEnabled ? (
+          userEmail ? (
+            <div className="space-y-4">
+              <div className="card-elevated p-4 space-y-1">
+                <div className="text-sm font-bold">{userEmail}</div>
+                <div className="text-xs text-[#34C759] font-medium">
+                  Stato: {cloudStatusLabel}
+                  {lastSyncedAt &&
+                    ` · ${new Date(lastSyncedAt).toLocaleTimeString("it-IT", {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}`}
+                </div>
+                {syncError && (
+                  <p className="text-xs text-[#FA114F] pt-1">
+                    Dettaglio errore: {syncError}
+                  </p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={forceSyncNow}
+                  className="h-11 rounded-2xl bg-[var(--accent-primary)] text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Sincronizza Ora
+                </button>
+                <button
+                  type="button"
+                  onClick={signOut}
+                  className="h-11 rounded-2xl bg-[var(--bg-subtle)] text-[#FA114F] text-xs font-semibold flex items-center justify-center gap-1.5"
+                >
+                  <LogOut className="w-3.5 h-3.5" /> Esci
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <input
+                type="email"
+                placeholder="Email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-elevated)] outline-none"
+              />
+              <input
+                type="password"
+                placeholder="Password (min. 6 caratteri)"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-elevated)] outline-none"
+              />
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={authLoading}
+                  onClick={() => handleAuth("login")}
+                  className="h-12 rounded-2xl bg-[var(--accent-primary)] text-white text-sm font-semibold"
+                >
+                  Accedi
+                </button>
+                <button
+                  type="button"
+                  disabled={authLoading}
+                  onClick={() => handleAuth("signup")}
+                  className="h-12 rounded-2xl bg-[var(--bg-subtle)] text-sm font-semibold"
+                >
+                  Registrati
+                </button>
+              </div>
+              {authMsg && (
+                <p className="text-xs font-medium text-[var(--accent-primary)]">
+                  {authMsg}
+                </p>
+              )}
+            </div>
+          )
+        ) : (
+          <div className="space-y-3 text-sm text-[var(--text-secondary)] leading-relaxed">
+            <p>
+              Le variabili <code>NEXT_PUBLIC_SUPABASE_URL</code> e{" "}
+              <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code> non sono presenti in
+              questo ambiente locale: l&apos;app salva comunque tutto sul
+              dispositivo.
+            </p>
+            <p>
+              Su <strong>Vercel</strong> (dopo aver inserito le 2 variabili
+              nelle Environment Variables del progetto), questa schermata
+              mostrerà subito il login Supabase per sincronizzare iPhone e PC.
+            </p>
+          </div>
+        )}
+      </BottomSheet>
+
+      {/* Macros & Household Sheet */}
+      <BottomSheet
+        open={showMacrosSheet}
+        title="Target Macro & Famiglia"
+        onClose={() => setShowMacrosSheet(false)}
+      >
+        <div className="space-y-4">
+          <div className="card-elevated p-4 flex items-center justify-between">
+            <div>
+              <div className="text-sm font-semibold">Persone a tavola</div>
+              <div className="text-xs text-[var(--text-tertiary)]">
+                Scala ricette e lista spesa
+              </div>
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() =>
+                  updateHouseholdSize((state.athlete.householdSize || 5) - 1)
+                }
+                className="w-9 h-9 rounded-full bg-[var(--bg-card)] font-bold"
+              >
+                -
+              </button>
+              <span className="text-base font-bold tabular-nums w-6 text-center">
+                {state.athlete.householdSize}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  updateHouseholdSize((state.athlete.householdSize || 5) + 1)
+                }
+                className="w-9 h-9 rounded-full bg-[var(--bg-card)] font-bold"
+              >
+                +
+              </button>
+            </div>
+          </div>
+
           {(["weekday", "weekend"] as const).map((pid) => {
             const prof = state.macroProfiles[pid];
             return (
-              <div key={pid} className="card-elevated p-2.5 space-y-1.5">
-                <div className="flex items-center justify-between text-xs font-bold">
+              <div key={pid} className="card-elevated p-4 space-y-2.5">
+                <div className="flex items-center justify-between text-sm font-bold">
                   <span>{prof.label}</span>
                   <span className="text-[#FA114F] tabular-nums">
                     {prof.kcal} kcal
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-3 gap-2">
                   {(
                     [
-                      { k: "protein", lbl: "Pro" },
-                      { k: "carbs", lbl: "Carbo" },
-                      { k: "fat", lbl: "Grassi" },
+                      { k: "protein", lbl: "Pro (g)" },
+                      { k: "carbs", lbl: "Carbo (g)" },
+                      { k: "fat", lbl: "Grassi (g)" },
                     ] as const
                   ).map(({ k, lbl }) => (
                     <label
                       key={k}
-                      className="text-[10px] text-[var(--text-secondary)]"
+                      className="text-[11px] text-[var(--text-secondary)]"
                     >
-                      {lbl} (g)
+                      {lbl}
                       <input
                         type="number"
                         value={prof[k]}
@@ -448,7 +641,7 @@ export function ProgressiView() {
                             [pid]: next,
                           });
                         }}
-                        className="mt-0.5 w-full px-2 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-xs font-bold text-center tabular-nums"
+                        className="mt-1 w-full h-10 rounded-xl bg-[var(--bg-card)] text-center font-bold tabular-nums outline-none"
                       />
                     </label>
                   ))}
@@ -457,131 +650,59 @@ export function ProgressiView() {
             );
           })}
         </div>
-      </section>
+      </BottomSheet>
 
-      {/* Cloud Sync (Supabase) + Backup + iPhone PWA Guide */}
-      <section className="card-surface p-4 space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Cloud className="w-4 h-4 text-[#007AFF]" />
-            <h2 className="text-base font-bold">Cloud Sync & iPhone</h2>
-          </div>
-          <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
-            {syncStatus}
-          </span>
-        </div>
-
-        {supabaseEnabled ? (
-          userEmail ? (
-            <div className="card-elevated p-3 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-xs font-bold truncate">{userEmail}</div>
-                <div className="text-[11px] text-[#34C759]">
-                  Sincronizzazione Cloud attiva
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={forceSyncNow}
-                  className="p-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)]"
-                  title="Sincronizza ora"
-                >
-                  <RefreshCw className="w-4 h-4 text-[#007AFF]" />
-                </button>
-                <button
-                  type="button"
-                  onClick={signOut}
-                  className="p-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[#FA114F]"
-                  title="Esci"
-                >
-                  <LogOut className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <input
-                type="email"
-                placeholder="Email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-subtle)] text-xs outline-none"
-              />
-              <input
-                type="password"
-                placeholder="Password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-subtle)] text-xs outline-none"
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  disabled={authLoading}
-                  onClick={() => handleAuth("login")}
-                  className="py-2 rounded-xl bg-[#007AFF] text-white text-xs font-bold"
-                >
-                  Accedi
-                </button>
-                <button
-                  type="button"
-                  disabled={authLoading}
-                  onClick={() => handleAuth("signup")}
-                  className="py-2 rounded-xl bg-[var(--bg-subtle)] text-xs font-bold"
-                >
-                  Registrati
-                </button>
-              </div>
-              {authMsg && (
-                <p className="text-xs text-[#007AFF] font-medium">{authMsg}</p>
-              )}
-            </div>
-          )
-        ) : (
-          <p className="text-xs text-[var(--text-secondary)] bg-[var(--bg-elevated)] p-3 rounded-xl leading-relaxed">
-            L&apos;app sta salvando in locale sul dispositivo. Per attivare il
-            sync tra iPhone e PC, segui i 3 passaggi in{" "}
-            <code>DEPLOY_IPHONE.md</code> (Supabase + Vercel gratis).
-          </p>
-        )}
-
-        {/* JSON Backup */}
-        <div className="flex items-center gap-2 pt-1">
+      {/* Optional Weight Sheet */}
+      <BottomSheet
+        open={showWeightSheet}
+        title="Aggiorna Peso"
+        subtitle="Solo quando ti va — nessun promemoria giornaliero"
+        onClose={() => setShowWeightSheet(false)}
+      >
+        <div className="space-y-4">
+          <input
+            type="number"
+            step="0.1"
+            inputMode="decimal"
+            value={weightInput}
+            onChange={(e) => setWeightInput(e.target.value)}
+            className="w-full h-12 rounded-2xl bg-[var(--bg-elevated)] text-center text-xl font-bold tabular-nums outline-none"
+          />
           <button
             type="button"
-            onClick={handleDownloadBackup}
-            className="flex-1 py-2.5 rounded-xl bg-[var(--bg-subtle)] text-xs font-semibold flex items-center justify-center gap-1.5"
+            onClick={() => {
+              addWeighIn(Number(weightInput));
+              setShowWeightSheet(false);
+            }}
+            className="w-full h-12 rounded-2xl bg-[var(--accent-primary)] text-white font-semibold text-sm"
           >
-            <Download className="w-3.5 h-3.5" /> Esporta Backup
+            Salva Peso
           </button>
-          <label className="flex-1 py-2.5 rounded-xl bg-[var(--bg-subtle)] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
-            <Upload className="w-3.5 h-3.5" /> Importa Backup
-            <input
-              type="file"
-              accept="application/json"
-              onChange={handleImportFile}
-              className="hidden"
-            />
-          </label>
         </div>
-        {backupMsg && (
-          <p className="text-xs font-semibold text-[#34C759]">{backupMsg}</p>
-        )}
+      </BottomSheet>
 
-        {/* iPhone PWA Install Mini-Card */}
-        <div className="card-elevated p-3 space-y-1">
-          <div className="flex items-center gap-1.5 text-xs font-bold">
-            <Smartphone className="w-4 h-4 text-[#5E5CE6]" />
-            Installa come App su iPhone
-          </div>
-          <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
-            Apri l&apos;URL Vercel in <strong>Safari</strong> su iPhone → tocca{" "}
-            <strong>Condividi</strong> (quadrato con freccia) →{" "}
-            <strong>Aggiungi alla schermata Home</strong>.
-          </p>
-        </div>
-      </section>
+      {/* iPhone PWA Install Sheet */}
+      <BottomSheet
+        open={showInstallSheet}
+        title="Installa G-Fit su iPhone"
+        onClose={() => setShowInstallSheet(false)}
+      >
+        <ol className="space-y-3 text-sm text-[var(--text-secondary)] list-decimal list-inside leading-relaxed">
+          <li>
+            Apri l&apos;URL pubblico Vercel in <strong>Safari</strong> sul tuo
+            iPhone.
+          </li>
+          <li>
+            Tocca <strong>Condividi</strong> (icona quadrato con freccia in
+            basso).
+          </li>
+          <li>
+            Seleziona <strong>Aggiungi alla schermata Home</strong> e poi apri
+            l&apos;icona <strong>G-Fit</strong>: funzionerà a schermo intero
+            come un&apos;app nativa.
+          </li>
+        </ol>
+      </BottomSheet>
 
       <ExerciseLibraryModal
         open={showLibrary}

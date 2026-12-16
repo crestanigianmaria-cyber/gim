@@ -1,35 +1,30 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import {
   Check,
-  ChefHat,
+  ChevronRight,
   Cloud,
   CloudOff,
-  Dumbbell,
   HardDrive,
   Moon,
   Play,
   Plus,
   RefreshCw,
   Sun,
-  Utensils,
 } from "lucide-react";
 import { DAY_ORDER, getTodayDayKey } from "@/data/chef-recipes";
-import {
-  calculateSessionSetsCount,
-  getTodayIso,
-  groupExercisesByJumpSet,
-} from "@/lib/rpe";
+import { calculateSessionSetsCount, getTodayIso } from "@/lib/rpe";
 import { useAppStore } from "@/lib/store";
+import { BottomSheet } from "@/components/BottomSheet";
 import { MacroRings } from "@/components/MacroRings";
 import type { TabKey } from "@/components/AppShell";
 
-const QUICK_ADD_PRESETS = [
-  { label: "+Colazione", protein: 40, carbs: 45, fat: 18 },
-  { label: "+Whey / Shake", protein: 35, carbs: 5, fat: 2 },
-  { label: "+Post-WO", protein: 35, carbs: 50, fat: 5 },
-  { label: "+Grassi / Olio", protein: 0, carbs: 0, fat: 15 },
+const QUICK_MEAL_PRESETS = [
+  { label: "Colazione Proteica", sub: "40P · 45C · 18G", protein: 40, carbs: 45, fat: 18 },
+  { label: "Shake Whey / Yogurt", sub: "35P · 5C · 2G", protein: 35, carbs: 5, fat: 2 },
+  { label: "Pre / Post Allenamento", sub: "35P · 55C · 5G", protein: 35, carbs: 55, fat: 5 },
+  { label: "Extra Grassi (Olio / Noci)", sub: "0P · 0C · 15G", protein: 0, carbs: 0, fat: 15 },
 ];
 
 export function OggiView({
@@ -50,6 +45,12 @@ export function OggiView({
     addMacroEntry,
   } = useAppStore();
 
+  const [showMealSheet, setShowMealSheet] = useState(false);
+  const [mLabel, setMLabel] = useState("");
+  const [mP, setMP] = useState("");
+  const [mC, setMC] = useState("");
+  const [mF, setMF] = useState("");
+
   const todayIso = getTodayIso();
   const todayDayKey = getTodayDayKey();
   const dayLabel =
@@ -57,14 +58,9 @@ export function OggiView({
 
   const hour = new Date().getHours();
   const greeting =
-    hour < 13
-      ? "Buongiorno"
-      : hour < 18
-      ? "Buon pomeriggio"
-      : "Buonasera";
+    hour < 13 ? "Buongiorno" : hour < 18 ? "Buon pomeriggio" : "Buonasera";
   const firstName = state.athlete.name.split(" ")[0] || "Gianmaria";
 
-  // Active microcycle & next incomplete session
   const activeMc =
     state.microcycles.find((m) => m.id === state.activeMicrocycleId) ||
     state.microcycles[0];
@@ -79,17 +75,13 @@ export function OggiView({
     activeMc?.sessions.find((s) => !completedInMc.has(s.id)) ||
     activeMc?.sessions[0];
 
-  const nextJumpGroups = nextSession
-    ? groupExercisesByJumpSet(nextSession.exercises)
-    : [];
   const nextMuscles = nextSession
     ? Array.from(new Set(nextSession.exercises.map((e) => e.targetMuscle))).slice(
         0,
-        4
+        3
       )
     : [];
 
-  // Macro today
   const macroDay = getMacroDay(todayIso);
   const target = state.macroProfiles[macroDay.profileId];
   const totals = macroDay.entries.reduce(
@@ -102,7 +94,6 @@ export function OggiView({
     { protein: 0, carbs: 0, fat: 0, kcal: 0 }
   );
 
-  // Chef today
   const recipeMap = new Map(allRecipes.map((r) => [r.id, r]));
   const todaySlot = state.chefPlan.days[todayDayKey];
   const pranzoRecipe = todaySlot
@@ -122,102 +113,119 @@ export function OggiView({
     month: "long",
   });
 
+  const handleManualSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const p = Number(mP) || 0;
+    const c = Number(mC) || 0;
+    const f = Number(mF) || 0;
+    if (p + c + f <= 0) return;
+    addMacroEntry({
+      label: mLabel.trim() || "Pasto rapido",
+      protein: p,
+      carbs: c,
+      fat: f,
+      kcal: Math.round(p * 4 + c * 4 + f * 9),
+      source: "manual",
+    });
+    setMLabel("");
+    setMP("");
+    setMC("");
+    setMF("");
+    setShowMealSheet(false);
+  };
+
   return (
-    <div className="space-y-4">
-      {/* Top Header */}
-      <header className="flex items-start justify-between gap-3 pt-1">
+    <div className="space-y-5">
+      {/* Header */}
+      <header className="flex items-end justify-between gap-3 pt-1">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-tertiary)] capitalize">
             {formattedDate}
           </p>
-          <h1 className="text-2xl font-bold tracking-tight">
+          <h1 className="text-[28px] font-bold tracking-tight leading-tight mt-0.5">
             {greeting}, {firstName}
           </h1>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <SyncBadge status={syncStatus} />
+        <div className="flex items-center gap-2 shrink-0 pb-0.5">
+          <button
+            type="button"
+            onClick={() => onNavigateTab("progressi")}
+            title="Stato sincronizzazione"
+            className="w-9 h-9 rounded-full card-surface flex items-center justify-center active:scale-95 transition"
+          >
+            <SyncDotIcon status={syncStatus} />
+          </button>
           <button
             type="button"
             onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
-            aria-label="Cambia tema Chiaro/Scuro"
+            aria-label="Cambia tema"
             className="w-9 h-9 rounded-full card-surface flex items-center justify-center active:scale-95 transition"
           >
             {resolvedTheme === "dark" ? (
-              <Sun className="w-4 h-4 text-[#FF9F0A]" />
+              <Sun className="w-[18px] h-[18px] text-[#FF9F0A]" />
             ) : (
-              <Moon className="w-4 h-4 text-[#5E5CE6]" />
+              <Moon className="w-[18px] h-[18px] text-[var(--text-secondary)]" />
             )}
           </button>
         </div>
       </header>
 
-      {/* Hero Next Workout Card */}
+      {/* Card 1: Next Workout */}
       {activeMc && nextSession && (
-        <section className="card-surface p-4 relative overflow-hidden">
-          <div className="flex items-center justify-between gap-2 mb-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#5E5CE6] bg-[#5E5CE6]/10 px-2.5 py-1 rounded-full">
-              <Dumbbell className="w-3.5 h-3.5" />
-              {activeMc.label} · {completedInMc.size}/{activeMc.sessions.length}
+        <section className="card-surface p-5 space-y-4">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-[var(--accent-primary)]">
+              {activeMc.label}
             </span>
-            <span className="text-xs font-medium text-[var(--text-secondary)] tabular-nums">
-              {calculateSessionSetsCount(nextSession)} serie · {nextJumpGroups.length}{" "}
-              Jump Set
+            <span className="text-[var(--text-tertiary)] font-medium tabular-nums">
+              {completedInMc.size} di {activeMc.sessions.length} completate
             </span>
           </div>
 
-          <h2 className="text-lg font-bold tracking-tight">
-            {state.activeDraft
-              ? `In corso: ${state.activeDraft.sessionTitle}`
-              : `Prossima: ${nextSession.title}`}
-          </h2>
-
-          <div className="flex flex-wrap gap-1.5 mt-2 mb-4">
-            {nextMuscles.map((m) => (
-              <span
-                key={m}
-                className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
-              >
-                {m}
-              </span>
-            ))}
+          <div className="space-y-1">
+            <h2 className="text-[21px] font-bold tracking-tight leading-snug">
+              {state.activeDraft
+                ? `${state.activeDraft.sessionTitle} in corso`
+                : nextSession.title}
+            </h2>
+            <p className="text-[13px] text-[var(--text-secondary)]">
+              {nextMuscles.join(" · ")} · {calculateSessionSetsCount(nextSession)}{" "}
+              serie
+            </p>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                if (state.activeDraft) {
-                  onNavigateTab("palestra");
-                } else {
-                  onStartNextWorkout(activeMc.id, nextSession.id);
-                }
+          {/* Slim weekly progress bar */}
+          <div className="h-1.5 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden">
+            <div
+              className="h-full rounded-full bg-[#34C759] transition-all duration-500"
+              style={{
+                width: `${(completedInMc.size / activeMc.sessions.length) * 100}%`,
               }}
-              className="flex-1 py-3 px-4 rounded-2xl bg-[#007AFF] text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-sm active:scale-[0.98] transition"
-            >
-              <Play className="w-4 h-4 fill-current" />
-              {state.activeDraft ? "Riprendi Allenamento" : "Inizia Allenamento"}
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigateTab("palestra")}
-              className="px-3.5 py-3 rounded-2xl bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-primary)] active:scale-95 transition"
-            >
-              Scheda
-            </button>
+            />
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (state.activeDraft) {
+                onNavigateTab("palestra");
+              } else {
+                onStartNextWorkout(activeMc.id, nextSession.id);
+              }
+            }}
+            className="w-full h-12 rounded-2xl bg-[var(--accent-primary)] text-white font-semibold text-[15px] flex items-center justify-center gap-2 active:scale-[0.98] transition"
+          >
+            <Play className="w-4 h-4 fill-current" />
+            {state.activeDraft ? "Riprendi Allenamento" : "Inizia Allenamento"}
+          </button>
         </section>
       )}
 
-      {/* Macro Rings Card (Easy mode, surplus-friendly) */}
-      <section className="card-surface p-4">
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <div>
-            <h2 className="text-base font-bold">Macro di Oggi</h2>
-            <p className="text-xs text-[var(--text-secondary)]">
-              Target indicativo · Più mangi meglio è 💪
-            </p>
-          </div>
+      {/* Card 2: Macro Rings */}
+      <section className="card-surface p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-[17px] font-bold tracking-tight">Macro di Oggi</h2>
           <div className="inline-flex rounded-full p-0.5 bg-[var(--bg-subtle)]">
             {(["weekday", "weekend"] as const).map((pid) => {
               const active = macroDay.profileId === pid;
@@ -226,7 +234,7 @@ export function OggiView({
                   key={pid}
                   type="button"
                   onClick={() => setDayMacroProfile(todayIso, pid)}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition ${
+                  className={`px-3 py-1 rounded-full text-[11px] font-semibold transition ${
                     active
                       ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
                       : "text-[var(--text-secondary)]"
@@ -250,61 +258,32 @@ export function OggiView({
           fatTarget={target.fat}
         />
 
-        <div className="mt-3.5 pt-3 border-t border-[var(--border-subtle)]">
-          <div className="text-[11px] font-semibold text-[var(--text-tertiary)] uppercase tracking-wider mb-2">
-            Aggiunta rapida 1-tap
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {QUICK_ADD_PRESETS.map((p) => (
-              <button
-                key={p.label}
-                type="button"
-                onClick={() =>
-                  addMacroEntry({
-                    label: p.label.replace("+", ""),
-                    protein: p.protein,
-                    carbs: p.carbs,
-                    fat: p.fat,
-                    kcal: p.protein * 4 + p.carbs * 4 + p.fat * 9,
-                    source: "quick",
-                  })
-                }
-                className="px-3 py-1.5 rounded-full bg-[var(--bg-subtle)] hover:bg-[#007AFF]/12 text-xs font-semibold text-[var(--text-primary)] active:scale-95 transition flex items-center gap-1"
-              >
-                <Plus className="w-3 h-3 text-[#007AFF]" />
-                {p.label.replace("+", "")}
-              </button>
-            ))}
-          </div>
-        </div>
+        <button
+          type="button"
+          onClick={() => setShowMealSheet(true)}
+          className="w-full h-11 rounded-2xl bg-[var(--bg-subtle)] text-[var(--text-primary)] font-semibold text-sm flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
+        >
+          <Plus className="w-4 h-4 text-[var(--accent-primary)]" />
+          Registra Pasto Rapido
+        </button>
       </section>
 
-      {/* A Tavola Oggi (per 5) */}
-      <section className="card-surface p-4">
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-[#FF9F0A]/15 text-[#FF9F0A] flex items-center justify-center">
-              <ChefHat className="w-4 h-4" />
-            </div>
-            <div>
-              <h2 className="text-base font-bold">
-                A Tavola Oggi · {dayLabel}
-              </h2>
-              <p className="text-xs text-[var(--text-secondary)]">
-                Idee per {state.athlete.householdSize} persone + il tuo adattamento
-              </p>
-            </div>
-          </div>
+      {/* Card 3: A Tavola Oggi (per 5) */}
+      <section className="space-y-2.5">
+        <div className="flex items-center justify-between px-1">
+          <h2 className="text-[17px] font-bold tracking-tight">
+            A Tavola · {dayLabel} (×{state.athlete.householdSize})
+          </h2>
           <button
             type="button"
             onClick={() => onNavigateTab("dieta")}
-            className="text-xs font-semibold text-[#007AFF]"
+            className="text-xs font-semibold text-[var(--accent-primary)] flex items-center gap-0.5"
           >
-            Apri Chef →
+            Chef <ChevronRight className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        <div className="space-y-2.5">
+        <div className="ios-grouped">
           {[
             { slotLabel: "Pranzo", recipe: pranzoRecipe },
             { slotLabel: "Cena", recipe: cenaRecipe },
@@ -312,92 +291,155 @@ export function OggiView({
             if (!recipe) return null;
             const logged = loggedRecipeIds.has(recipe.id);
             return (
-              <div key={slotLabel} className="card-elevated p-3 space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#FF9F0A]">
-                      {slotLabel} · {recipe.prepMinutes} min
-                    </span>
-                    <h3 className="text-sm font-bold leading-snug">
-                      {recipe.title}
-                    </h3>
+              <div
+                key={slotLabel}
+                className="ios-row p-4 flex items-center justify-between gap-3"
+              >
+                <div
+                  className="min-w-0 flex-1 cursor-pointer"
+                  onClick={() => onNavigateTab("dieta")}
+                >
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-warm)]">
+                    {slotLabel} · {recipe.prepMinutes} min
                   </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      addMacroEntry({
-                        label: `${slotLabel}: ${recipe.title}`,
-                        protein: recipe.gianmariaMacros.protein,
-                        carbs: recipe.gianmariaMacros.carbs,
-                        fat: recipe.gianmariaMacros.fat,
-                        kcal: recipe.gianmariaMacros.kcal,
-                        source: "chef",
-                        recipeId: recipe.id,
-                      })
-                    }
-                    className={`shrink-0 px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 active:scale-95 transition ${
-                      logged
-                        ? "bg-[#34C759]/15 text-[#34C759]"
-                        : "bg-[#007AFF] text-white"
-                    }`}
-                  >
-                    {logged ? (
-                      <>
-                        <Check className="w-3.5 h-3.5" /> Segnato
-                      </>
-                    ) : (
-                      <>
-                        <Utensils className="w-3.5 h-3.5" /> +Macro
-                      </>
-                    )}
-                  </button>
+                  <div className="text-[15px] font-semibold leading-snug mt-0.5 truncate">
+                    {recipe.title}
+                  </div>
+                  <div className="text-xs text-[var(--text-secondary)] mt-0.5 line-clamp-1">
+                    {recipe.gianmariaTweak}
+                  </div>
                 </div>
 
-                <div className="text-xs text-[var(--text-secondary)] bg-[var(--bg-card)] rounded-xl px-2.5 py-2 border border-[var(--border-subtle)]">
-                  <span className="font-semibold text-[#5E5CE6]">
-                    Per Gianmaria:{" "}
-                  </span>
-                  {recipe.gianmariaTweak}
-                  <div className="mt-1 text-[11px] font-semibold tabular-nums text-[var(--text-tertiary)]">
-                    ~{recipe.gianmariaMacros.kcal} kcal ·{" "}
-                    {recipe.gianmariaMacros.protein}P ·{" "}
-                    {recipe.gianmariaMacros.carbs}C · {recipe.gianmariaMacros.fat}G
-                  </div>
-                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    addMacroEntry({
+                      label: `${slotLabel}: ${recipe.title}`,
+                      protein: recipe.gianmariaMacros.protein,
+                      carbs: recipe.gianmariaMacros.carbs,
+                      fat: recipe.gianmariaMacros.fat,
+                      kcal: recipe.gianmariaMacros.kcal,
+                      source: "chef",
+                      recipeId: recipe.id,
+                    })
+                  }
+                  aria-label={`Segna ${slotLabel} nei macro`}
+                  className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition active:scale-90 ${
+                    logged
+                      ? "bg-[#34C759]/15 text-[#34C759]"
+                      : "bg-[var(--bg-subtle)] text-[var(--accent-primary)]"
+                  }`}
+                >
+                  {logged ? (
+                    <Check className="w-5 h-5 stroke-[2.5]" />
+                  ) : (
+                    <Plus className="w-5 h-5" />
+                  )}
+                </button>
               </div>
             );
           })}
         </div>
       </section>
+
+      {/* Quick Meal BottomSheet */}
+      <BottomSheet
+        open={showMealSheet}
+        title="Registra Pasto"
+        subtitle="1 tap sui preset oppure stima veloce"
+        onClose={() => setShowMealSheet(false)}
+      >
+        <div className="space-y-4">
+          <div className="ios-grouped">
+            {QUICK_MEAL_PRESETS.map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                onClick={() => {
+                  addMacroEntry({
+                    label: p.label,
+                    protein: p.protein,
+                    carbs: p.carbs,
+                    fat: p.fat,
+                    kcal: p.protein * 4 + p.carbs * 4 + p.fat * 9,
+                    source: "quick",
+                  });
+                  setShowMealSheet(false);
+                }}
+                className="ios-row w-full px-4 py-3.5 flex items-center justify-between text-left active:bg-[var(--bg-elevated)] transition"
+              >
+                <div>
+                  <div className="text-sm font-semibold">{p.label}</div>
+                  <div className="text-xs text-[var(--text-tertiary)] tabular-nums">
+                    {p.sub}
+                  </div>
+                </div>
+                <Plus className="w-4 h-4 text-[var(--accent-primary)]" />
+              </button>
+            ))}
+          </div>
+
+          <form onSubmit={handleManualSubmit} className="space-y-2.5">
+            <div className="text-xs font-semibold text-[var(--text-secondary)]">
+              Inserimento manuale a stima
+            </div>
+            <input
+              type="text"
+              placeholder="Nome pasto (es. Cena fuori)"
+              value={mLabel}
+              onChange={(e) => setMLabel(e.target.value)}
+              className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-elevated)] outline-none"
+            />
+            <div className="grid grid-cols-3 gap-2">
+              <input
+                type="number"
+                inputMode="numeric"
+                placeholder="Pro (g)"
+                value={mP}
+                onChange={(e) => setMP(e.target.value)}
+                className="h-11 px-3 rounded-xl bg-[var(--bg-elevated)] text-center outline-none"
+              />
+              <input
+                type="number"
+                inputMode="numeric"
+                placeholder="Carbo (g)"
+                value={mC}
+                onChange={(e) => setMC(e.target.value)}
+                className="h-11 px-3 rounded-xl bg-[var(--bg-elevated)] text-center outline-none"
+              />
+              <input
+                type="number"
+                inputMode="numeric"
+                placeholder="Grassi (g)"
+                value={mF}
+                onChange={(e) => setMF(e.target.value)}
+                className="h-11 px-3 rounded-xl bg-[var(--bg-elevated)] text-center outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              className="w-full h-12 rounded-2xl bg-[var(--accent-primary)] text-white font-semibold text-sm"
+            >
+              Aggiungi ai Macro
+            </button>
+          </form>
+        </div>
+      </BottomSheet>
     </div>
   );
 }
 
-function SyncBadge({ status }: { status: string }) {
+function SyncDotIcon({ status }: { status: string }) {
   if (status === "synced") {
-    return (
-      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#34C759]/15 text-[#34C759]">
-        <Cloud className="w-3.5 h-3.5" /> Cloud
-      </span>
-    );
+    return <Cloud className="w-[18px] h-[18px] text-[#34C759]" />;
   }
   if (status === "syncing") {
     return (
-      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#007AFF]/15 text-[#007AFF]">
-        <RefreshCw className="w-3 h-3 animate-spin" /> Sync
-      </span>
+      <RefreshCw className="w-[17px] h-[17px] text-[var(--accent-primary)] animate-spin" />
     );
   }
   if (status === "offline") {
-    return (
-      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#FF9F0A]/15 text-[#FF9F0A]">
-        <CloudOff className="w-3.5 h-3.5" /> Offline
-      </span>
-    );
+    return <CloudOff className="w-[18px] h-[18px] text-[#FF9500]" />;
   }
-  return (
-    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
-      <HardDrive className="w-3.5 h-3.5" /> Locale
-    </span>
-  );
+  return <HardDrive className="w-[17px] h-[17px] text-[var(--text-secondary)]" />;
 }

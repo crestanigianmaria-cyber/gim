@@ -3,18 +3,15 @@
 import React, { useMemo, useState } from "react";
 import {
   Check,
-  ChefHat,
   ChevronDown,
   ChevronUp,
   Copy,
+  MoreHorizontal,
   Plus,
   RefreshCw,
-  Share2,
   ShoppingCart,
   Sparkles,
   Trash2,
-  Utensils,
-  X,
 } from "lucide-react";
 import {
   buildShoppingList,
@@ -24,15 +21,16 @@ import {
 } from "@/data/chef-recipes";
 import { getTodayIso } from "@/lib/rpe";
 import { useAppStore } from "@/lib/store";
+import { BottomSheet } from "@/components/BottomSheet";
 import { MacroRings } from "@/components/MacroRings";
 import type { ChefCategory, DayKey, GroceryAisle } from "@/types/app";
 
 type SubMode = "chef" | "macros";
 type FilterKey = "tutti" | "veloce" | "alto_proteico" | ChefCategory;
 
-const FILTER_CHIPS: Array<{ key: FilterKey; label: string }> = [
+const FILTER_OPTIONS: Array<{ key: FilterKey; label: string }> = [
   { key: "tutti", label: "Variato (Tutti)" },
-  { key: "veloce", label: "Veloce ≤25m" },
+  { key: "veloce", label: "Veloce ≤25 min" },
   { key: "alto_proteico", label: "Alto Proteico" },
   { key: "pesce", label: "Pesce" },
   { key: "carne", label: "Carne" },
@@ -42,12 +40,12 @@ const FILTER_CHIPS: Array<{ key: FilterKey; label: string }> = [
 ];
 
 const QUICK_MACROS = [
-  { label: "Colazione Proteica", protein: 40, carbs: 45, fat: 18 },
-  { label: "Spuntino Whey + Frutta Secca", protein: 35, carbs: 10, fat: 16 },
-  { label: "Pre/Post Allenamento", protein: 35, carbs: 55, fat: 5 },
-  { label: "+25g Proteine", protein: 25, carbs: 0, fat: 2 },
-  { label: "+40g Carbo", protein: 0, carbs: 40, fat: 0 },
-  { label: "+15g Grassi / Olio", protein: 0, carbs: 0, fat: 15 },
+  { label: "Colazione Proteica", sub: "40P · 45C · 18G", protein: 40, carbs: 45, fat: 18 },
+  { label: "Shake Whey + Frutta Secca", sub: "35P · 10C · 16G", protein: 35, carbs: 10, fat: 16 },
+  { label: "Pre / Post Allenamento", sub: "35P · 55C · 5G", protein: 35, carbs: 55, fat: 5 },
+  { label: "+25g Proteine", sub: "25P · 0C · 2G", protein: 25, carbs: 0, fat: 2 },
+  { label: "+40g Carboidrati", sub: "0P · 40C · 0G", protein: 0, carbs: 40, fat: 0 },
+  { label: "+15g Grassi / Olio", sub: "0P · 0C · 15G", protein: 0, carbs: 0, fat: 15 },
 ];
 
 export function DietaChefView() {
@@ -68,20 +66,21 @@ export function DietaChefView() {
   const [subMode, setSubMode] = useState<SubMode>("chef");
   const [selectedDay, setSelectedDay] = useState<DayKey>(() => getTodayDayKey());
   const [showFullWeek, setShowFullWeek] = useState(false);
-  const [chefFilter, setChefFilter] = useState<FilterKey>("tutti");
-  const [expandedSteps, setExpandedSteps] = useState<Record<string, boolean>>({});
-  const [showShoppingModal, setShowShoppingModal] = useState(false);
-  const [showShareModal, setShowShareModal] = useState(false);
-  const [showCustomRecipeModal, setShowCustomRecipeModal] = useState(false);
+  const [expandedRecipeKey, setExpandedRecipeKey] = useState<string | null>(null);
+  const [showShoppingSheet, setShowShoppingSheet] = useState(false);
+  const [showChefActionsSheet, setShowChefActionsSheet] = useState(false);
+  const [showCustomRecipeSheet, setShowCustomRecipeSheet] = useState(false);
+  const [showMacroSheet, setShowMacroSheet] = useState(false);
+  const [showEquivalents, setShowEquivalents] = useState(false);
   const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
 
-  // Manual macro form
+  // Manual macro state
   const [manualLabel, setManualLabel] = useState("");
   const [manualP, setManualP] = useState("");
   const [manualC, setManualC] = useState("");
   const [manualF, setManualF] = useState("");
 
-  // Custom recipe form
+  // Custom recipe state
   const [crTitle, setCrTitle] = useState("");
   const [crMealType, setCrMealType] = useState<"pranzo" | "cena" | "entrambi">("cena");
   const [crCategory, setCrCategory] = useState<ChefCategory>("carne");
@@ -116,7 +115,8 @@ export function DietaChefView() {
     [state.chefPlan, allRecipes]
   );
 
-  const householdScale = (state.athlete.householdSize || 5) / 5;
+  const householdSize = state.athlete.householdSize || 5;
+  const householdScale = householdSize / 5;
 
   const loggedRecipeIds = new Set(
     macroDay.entries.map((e) => e.recipeId).filter(Boolean)
@@ -126,7 +126,7 @@ export function DietaChefView() {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedMsg(label);
-      setTimeout(() => setCopiedMsg(null), 2200);
+      setTimeout(() => setCopiedMsg(null), 2000);
     } catch {
       // ignore
     }
@@ -150,6 +150,7 @@ export function DietaChefView() {
     setManualP("");
     setManualC("");
     setManualF("");
+    setShowMacroSheet(false);
   };
 
   const handleSaveCustomRecipe = (e: React.FormEvent) => {
@@ -162,7 +163,7 @@ export function DietaChefView() {
       .map((line) => ({
         name: line,
         amount: 1,
-        unit: "porz. fam",
+        unit: "q.b.",
         aisle: "Altro" as GroceryAisle,
       }));
     const chefSteps = crStepsText
@@ -175,16 +176,15 @@ export function DietaChefView() {
       mealType: crMealType,
       category: crCategory,
       prepMinutes: Number(crMinutes) || 25,
-      tags: ["casa", "famiglia"],
+      tags: ["casa"],
       ingredientsFor5:
         ingredientsFor5.length > 0
           ? ingredientsFor5
-          : [{ name: "Ingredienti a piacere", amount: 5, unit: "porz.", aisle: "Altro" }],
-      chefSteps:
-        chefSteps.length > 0 ? chefSteps : ["Preparazione classica di casa."],
+          : [{ name: "Ingredienti di casa", amount: 5, unit: "porz.", aisle: "Altro" }],
+      chefSteps: chefSteps.length > 0 ? chefSteps : ["Preparazione di casa."],
       gianmariaTweak:
         crTweak.trim() ||
-        "Prendi una porzione abbondante della componente proteica + un filo d'olio EVO.",
+        "Prendi una porzione abbondante della componente proteica + olio EVO.",
       gianmariaMacros: {
         protein: Number(crPro) || 50,
         carbs: Number(crCarb) || 50,
@@ -200,28 +200,43 @@ export function DietaChefView() {
     setCrIngredientsText("");
     setCrStepsText("");
     setCrTweak("");
-    setShowCustomRecipeModal(false);
+    setShowCustomRecipeSheet(false);
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {/* Header + Segmented Control */}
-      <header className="pt-1 space-y-3">
-        <div className="flex items-center justify-between gap-2">
+      <header className="pt-1 space-y-3.5">
+        <div className="flex items-end justify-between gap-2">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Dieta & Chef</h1>
-            <p className="text-xs text-[var(--text-secondary)]">
-              Cucina per {state.athlete.householdSize} persone · Macro senza stress
+            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-tertiary)]">
+              Cucina per {householdSize} · Macro Easy
             </p>
+            <h1 className="text-[28px] font-bold tracking-tight leading-tight mt-0.5">
+              Chef & Dieta
+            </h1>
           </div>
+
           {subMode === "chef" && (
-            <button
-              type="button"
-              onClick={() => setShowCustomRecipeModal(true)}
-              className="px-3 py-1.5 rounded-full card-surface text-xs font-semibold text-[#007AFF] flex items-center gap-1"
-            >
-              <Plus className="w-3.5 h-3.5" /> Piatto di casa
-            </button>
+            <div className="flex items-center gap-2 pb-0.5">
+              <button
+                type="button"
+                onClick={() => setShowShoppingSheet(true)}
+                aria-label="Lista spesa"
+                className="h-9 px-3.5 rounded-full card-surface text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 active:scale-95 transition"
+              >
+                <ShoppingCart className="w-3.5 h-3.5 text-[#34C759]" />
+                Spesa
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowChefActionsSheet(true)}
+                aria-label="Opzioni Chef e WhatsApp"
+                className="w-9 h-9 rounded-full card-surface flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition"
+              >
+                <MoreHorizontal className="w-5 h-5" />
+              </button>
+            </div>
           )}
         </div>
 
@@ -229,133 +244,80 @@ export function DietaChefView() {
           <button
             type="button"
             onClick={() => setSubMode("chef")}
-            className={`py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+            className={`py-2 rounded-xl text-xs font-semibold transition ${
               subMode === "chef"
                 ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
                 : "text-[var(--text-secondary)]"
             }`}
           >
-            <ChefHat className="w-4 h-4 text-[#FF9F0A]" />
-            Chef per {state.athlete.householdSize}
+            Chef ×{householdSize}
           </button>
           <button
             type="button"
             onClick={() => setSubMode("macros")}
-            className={`py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+            className={`py-2 rounded-xl text-xs font-semibold transition tabular-nums ${
               subMode === "macros"
                 ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
                 : "text-[var(--text-secondary)]"
             }`}
           >
-            <Utensils className="w-4 h-4 text-[#34C759]" />
-            Macro Easy ({Math.round(totals.kcal)} kcal)
+            Macro ({Math.round(totals.kcal)} kcal)
           </button>
         </div>
       </header>
 
       {subMode === "chef" ? (
-        <div className="space-y-3.5">
-          {/* Chef Action Bar */}
-          <div className="grid grid-cols-3 gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                regenerateChefPlan(
-                  chefFilter === "tutti" ? undefined : chefFilter
-                )
-              }
-              className="card-surface py-2.5 px-2 text-xs font-semibold flex items-center justify-center gap-1.5 text-[#5E5CE6] active:scale-95 transition"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              Nuova Sett.
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowShoppingModal(true)}
-              className="card-surface py-2.5 px-2 text-xs font-semibold flex items-center justify-center gap-1.5 text-[#34C759] active:scale-95 transition"
-            >
-              <ShoppingCart className="w-3.5 h-3.5" />
-              Lista Spesa
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowShareModal(true)}
-              className="card-surface py-2.5 px-2 text-xs font-semibold flex items-center justify-center gap-1.5 text-[#007AFF] active:scale-95 transition"
-            >
-              <Share2 className="w-3.5 h-3.5" />
-              Invia Chef
-            </button>
-          </div>
-
-          {/* Filter Chips */}
-          <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-            {FILTER_CHIPS.map((f) => {
-              const active = chefFilter === f.key;
+        <div className="space-y-4">
+          {/* Minimal iOS 7-Day Strip */}
+          <div className="flex items-center justify-between gap-1">
+            {DAY_ORDER.map((d) => {
+              const active = !showFullWeek && selectedDay === d.key;
+              const isToday = d.key === getTodayDayKey();
               return (
                 <button
-                  key={f.key}
+                  key={d.key}
                   type="button"
                   onClick={() => {
-                    setChefFilter(f.key);
-                    if (f.key !== "tutti") {
-                      regenerateChefPlan(f.key);
-                    }
+                    setShowFullWeek(false);
+                    setSelectedDay(d.key);
                   }}
-                  className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition ${
-                    active
-                      ? "bg-[#FF9F0A] text-white"
-                      : "card-surface text-[var(--text-secondary)]"
-                  }`}
+                  className="flex-1 flex flex-col items-center gap-1 py-1"
                 >
-                  {f.label}
+                  <span className="text-[11px] font-medium text-[var(--text-tertiary)]">
+                    {d.short.slice(0, 1)}
+                  </span>
+                  <span
+                    className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold transition ${
+                      active
+                        ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                        : isToday
+                        ? "bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]"
+                        : "text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {d.short.slice(0, 2)}
+                  </span>
                 </button>
               );
             })}
           </div>
 
-          {/* Day Selector + Full Week toggle */}
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex gap-1 overflow-x-auto no-scrollbar flex-1">
-              {DAY_ORDER.map((d) => {
-                const active = !showFullWeek && selectedDay === d.key;
-                const isToday = d.key === getTodayDayKey();
-                return (
-                  <button
-                    key={d.key}
-                    type="button"
-                    onClick={() => {
-                      setShowFullWeek(false);
-                      setSelectedDay(d.key);
-                    }}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition relative ${
-                      active
-                        ? "bg-[#007AFF] text-white"
-                        : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    {d.short}
-                    {isToday && (
-                      <span className="ml-1 inline-block w-1.5 h-1.5 rounded-full bg-[#34C759] align-middle" />
-                    )}
-                  </button>
-                );
-              })}
+          {showFullWeek && (
+            <div className="flex items-center justify-between px-1">
+              <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                Vista completa 7 giorni
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowFullWeek(false)}
+                className="text-xs font-semibold text-[var(--accent-primary)]"
+              >
+                Torna al giorno
+              </button>
             </div>
+          )}
 
-            <button
-              type="button"
-              onClick={() => setShowFullWeek((w) => !w)}
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold shrink-0 ${
-                showFullWeek
-                  ? "bg-[#5E5CE6] text-white"
-                  : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
-              }`}
-            >
-              7 Giorni
-            </button>
-          </div>
-
-          {/* Day Cards or Full Week */}
+          {/* Editorial Meal Cards */}
           {(showFullWeek
             ? DAY_ORDER
             : DAY_ORDER.filter((d) => d.key === selectedDay)
@@ -365,9 +327,9 @@ export function DietaChefView() {
             const cena = slot ? recipeMap.get(slot.cenaRecipeId) : undefined;
 
             return (
-              <div key={d.key} className="space-y-3">
+              <div key={d.key} className="space-y-3.5">
                 {showFullWeek && (
-                  <h2 className="text-sm font-bold uppercase tracking-wider text-[var(--text-tertiary)] pt-1">
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-tertiary)] px-1 pt-1">
                     {d.label}
                   </h2>
                 )}
@@ -377,140 +339,122 @@ export function DietaChefView() {
                   { meal: "cena" as const, label: "Cena", recipe: cena },
                 ].map(({ meal, label, recipe }) => {
                   if (!recipe) return null;
-                  const stepKey = `${d.key}-${meal}`;
-                  const showSteps = Boolean(expandedSteps[stepKey]);
+                  const cardKey = `${d.key}-${meal}`;
+                  const expanded = expandedRecipeKey === cardKey;
                   const logged = loggedRecipeIds.has(recipe.id);
 
                   return (
                     <article
-                      key={stepKey}
-                      className="card-surface p-4 space-y-3"
+                      key={cardKey}
+                      className="card-surface p-5 space-y-4"
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 flex-wrap mb-1">
-                            <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#FF9F0A]/15 text-[#FF9F0A]">
-                              {label}
-                            </span>
-                            <span className="text-[11px] font-medium text-[var(--text-tertiary)]">
-                              {recipe.prepMinutes} min · {recipe.category.replace("_", " ")}
-                            </span>
-                          </div>
-                          <h3 className="text-base font-bold leading-snug">
-                            {recipe.title}
-                          </h3>
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-bold uppercase tracking-wider text-[var(--accent-warm)]">
+                            {label} · {recipe.prepMinutes} min
+                          </span>
+                          <span className="text-[var(--text-tertiary)] tabular-nums">
+                            ~{recipe.gianmariaMacros.kcal} kcal ·{" "}
+                            {recipe.gianmariaMacros.protein}P
+                          </span>
                         </div>
-
-                        <button
-                          type="button"
-                          onClick={() => swapChefMeal(d.key, meal)}
-                          className="shrink-0 px-2.5 py-1.5 rounded-xl bg-[var(--bg-subtle)] text-xs font-semibold flex items-center gap-1 text-[var(--text-primary)] active:scale-95 transition"
-                          title="Cambia idea"
-                        >
-                          <RefreshCw className="w-3.5 h-3.5 text-[#007AFF]" />
-                          Cambia
-                        </button>
+                        <h3 className="text-[18px] font-bold leading-snug tracking-tight">
+                          {recipe.title}
+                        </h3>
                       </div>
 
-                      {/* Ingredients scaled for householdSize */}
-                      <div className="card-elevated p-3">
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-tertiary)] mb-1.5">
-                          Ingredienti per {state.athlete.householdSize} persone
+                      {/* Clean single-block ingredients summary */}
+                      <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
+                        <span className="font-semibold text-[var(--text-primary)]">
+                          Per {householdSize}:{" "}
+                        </span>
+                        {recipe.ingredientsFor5
+                          .map(
+                            (ing) =>
+                              `${ing.name} ${Math.round(
+                                ing.amount * householdScale
+                              )}${ing.unit}`
+                          )
+                          .join(" · ")}
+                      </p>
+
+                      {/* Gianmaria Tweak — calm, distinct accent strip */}
+                      <div className="pl-3 border-l-2 border-[#5E5CE6] space-y-0.5">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#5E5CE6]">
+                          Adattamento Gianmaria
                         </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {recipe.ingredientsFor5.map((ing, i) => {
-                            const amt = Math.round(ing.amount * householdScale);
-                            return (
-                              <span
-                                key={i}
-                                className="text-xs px-2 py-0.5 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)]"
-                              >
-                                {ing.name}{" "}
-                                <strong className="tabular-nums">
-                                  {amt} {ing.unit}
-                                </strong>
-                              </span>
-                            );
-                          })}
-                        </div>
+                        <p className="text-[13px] text-[var(--text-primary)] leading-relaxed">
+                          {recipe.gianmariaTweak}
+                        </p>
                       </div>
 
-                      {/* Chef Steps */}
-                      <div>
+                      {/* Expandable Steps */}
+                      {expanded && (
+                        <ol className="space-y-1.5 text-[13px] text-[var(--text-secondary)] list-decimal list-inside pt-1 border-t border-[var(--border-subtle)]">
+                          {recipe.chefSteps.map((st, idx) => (
+                            <li key={idx} className="leading-relaxed">
+                              {st}
+                            </li>
+                          ))}
+                        </ol>
+                      )}
+
+                      {/* Only 2 clean actions + subtle steps toggle */}
+                      <div className="flex items-center justify-between gap-2 pt-1">
                         <button
                           type="button"
                           onClick={() =>
-                            setExpandedSteps((prev) => ({
-                              ...prev,
-                              [stepKey]: !showSteps,
-                            }))
+                            setExpandedRecipeKey(expanded ? null : cardKey)
                           }
                           className="text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-1"
                         >
-                          Procedimento veloce per lo chef
-                          {showSteps ? (
+                          Ricetta
+                          {expanded ? (
                             <ChevronUp className="w-3.5 h-3.5" />
                           ) : (
                             <ChevronDown className="w-3.5 h-3.5" />
                           )}
                         </button>
-                        {showSteps && (
-                          <ol className="mt-1.5 space-y-1 text-xs text-[var(--text-secondary)] list-decimal list-inside bg-[var(--bg-elevated)] p-2.5 rounded-xl">
-                            {recipe.chefSteps.map((st, idx) => (
-                              <li key={idx} className="leading-relaxed">
-                                {st}
-                              </li>
-                            ))}
-                          </ol>
-                        )}
-                      </div>
 
-                      {/* Gianmaria Tweak Box */}
-                      <div className="rounded-2xl p-3 bg-[#5E5CE6]/10 border border-[#5E5CE6]/25 flex items-start justify-between gap-2.5">
-                        <div className="min-w-0">
-                          <div className="text-[11px] font-bold uppercase tracking-wider text-[#5E5CE6]">
-                            🎯 Adattamento Gianmaria (stessa pentola)
-                          </div>
-                          <p className="text-xs text-[var(--text-primary)] mt-0.5 leading-relaxed">
-                            {recipe.gianmariaTweak}
-                          </p>
-                          <div className="text-[11px] font-semibold text-[var(--text-secondary)] mt-1 tabular-nums">
-                            Stima: {recipe.gianmariaMacros.kcal} kcal ·{" "}
-                            {recipe.gianmariaMacros.protein}P ·{" "}
-                            {recipe.gianmariaMacros.carbs}C ·{" "}
-                            {recipe.gianmariaMacros.fat}G
-                          </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => swapChefMeal(d.key, meal)}
+                            className="h-9 px-3.5 rounded-full bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 active:scale-95 transition"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            Cambia
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              addMacroEntry({
+                                label: `${label}: ${recipe.title}`,
+                                protein: recipe.gianmariaMacros.protein,
+                                carbs: recipe.gianmariaMacros.carbs,
+                                fat: recipe.gianmariaMacros.fat,
+                                kcal: recipe.gianmariaMacros.kcal,
+                                source: "chef",
+                                recipeId: recipe.id,
+                              })
+                            }
+                            className={`h-9 px-3.5 rounded-full text-xs font-semibold flex items-center gap-1 active:scale-95 transition ${
+                              logged
+                                ? "bg-[#34C759]/15 text-[#34C759]"
+                                : "bg-[var(--accent-primary)] text-white"
+                            }`}
+                          >
+                            {logged ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" /> Segnato
+                              </>
+                            ) : (
+                              <>
+                                <Plus className="w-3.5 h-3.5" /> Macro
+                              </>
+                            )}
+                          </button>
                         </div>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            addMacroEntry({
-                              label: `${label}: ${recipe.title}`,
-                              protein: recipe.gianmariaMacros.protein,
-                              carbs: recipe.gianmariaMacros.carbs,
-                              fat: recipe.gianmariaMacros.fat,
-                              kcal: recipe.gianmariaMacros.kcal,
-                              source: "chef",
-                              recipeId: recipe.id,
-                            })
-                          }
-                          className={`shrink-0 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1 active:scale-95 transition ${
-                            logged
-                              ? "bg-[#34C759] text-white"
-                              : "bg-[#5E5CE6] text-white"
-                          }`}
-                        >
-                          {logged ? (
-                            <>
-                              <Check className="w-3.5 h-3.5" /> Fatto
-                            </>
-                          ) : (
-                            <>
-                              <Plus className="w-3.5 h-3.5" /> Macro
-                            </>
-                          )}
-                        </button>
                       </div>
                     </article>
                   );
@@ -522,21 +466,16 @@ export function DietaChefView() {
       ) : (
         /* === MACRO EASY TAB === */
         <div className="space-y-4">
-          <section className="card-surface p-4 space-y-3">
+          <section className="card-surface p-5 space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-base font-bold">Bilancio di Oggi</h2>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  Obiettivo orientativo (surplus benvenuto!)
-                </p>
-              </div>
+              <h2 className="text-[17px] font-bold tracking-tight">Oggi</h2>
               <div className="inline-flex rounded-full p-0.5 bg-[var(--bg-subtle)]">
                 {(["weekday", "weekend"] as const).map((pid) => (
                   <button
                     key={pid}
                     type="button"
                     onClick={() => setDayMacroProfile(todayIso, pid)}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold ${
+                    className={`px-3 py-1 rounded-full text-[11px] font-semibold transition ${
                       macroDay.profileId === pid
                         ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
                         : "text-[var(--text-secondary)]"
@@ -559,103 +498,33 @@ export function DietaChefView() {
               fatTarget={target.fat}
             />
 
-            {target.note && (
-              <p className="text-xs text-[var(--text-secondary)] bg-[var(--bg-elevated)] p-2.5 rounded-xl leading-relaxed">
-                💡 {target.note}
-              </p>
-            )}
-          </section>
-
-          {/* 1-Tap Quick Presets */}
-          <section className="card-surface p-4 space-y-2.5">
-            <h3 className="text-sm font-bold">Aggiunta Rapida (1 tap)</h3>
-            <div className="flex flex-wrap gap-1.5">
-              {QUICK_MACROS.map((q) => (
-                <button
-                  key={q.label}
-                  type="button"
-                  onClick={() =>
-                    addMacroEntry({
-                      label: q.label,
-                      protein: q.protein,
-                      carbs: q.carbs,
-                      fat: q.fat,
-                      kcal: q.protein * 4 + q.carbs * 4 + q.fat * 9,
-                      source: "quick",
-                    })
-                  }
-                  className="px-3 py-1.5 rounded-full bg-[var(--bg-subtle)] text-xs font-semibold flex items-center gap-1 active:scale-95 transition"
-                >
-                  <Plus className="w-3 h-3 text-[#34C759]" />
-                  {q.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Manual rough entry */}
-            <form
-              onSubmit={handleManualAdd}
-              className="pt-2 border-t border-[var(--border-subtle)] space-y-2"
+            <button
+              type="button"
+              onClick={() => setShowMacroSheet(true)}
+              className="w-full h-12 rounded-2xl bg-[var(--accent-primary)] text-white font-semibold text-sm flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
             >
-              <div className="text-xs font-semibold text-[var(--text-secondary)]">
-                Oppure inserisci a stima
-              </div>
-              <div className="grid grid-cols-4 gap-1.5">
-                <input
-                  type="text"
-                  placeholder="Pasto"
-                  value={manualLabel}
-                  onChange={(e) => setManualLabel(e.target.value)}
-                  className="col-span-4 px-3 py-2 rounded-xl bg-[var(--bg-subtle)] text-xs outline-none"
-                />
-                <input
-                  type="number"
-                  placeholder="Pro (g)"
-                  value={manualP}
-                  onChange={(e) => setManualP(e.target.value)}
-                  className="px-2.5 py-2 rounded-xl bg-[var(--bg-subtle)] text-xs outline-none text-center"
-                />
-                <input
-                  type="number"
-                  placeholder="Carbo (g)"
-                  value={manualC}
-                  onChange={(e) => setManualC(e.target.value)}
-                  className="px-2.5 py-2 rounded-xl bg-[var(--bg-subtle)] text-xs outline-none text-center"
-                />
-                <input
-                  type="number"
-                  placeholder="Grassi (g)"
-                  value={manualF}
-                  onChange={(e) => setManualF(e.target.value)}
-                  className="px-2.5 py-2 rounded-xl bg-[var(--bg-subtle)] text-xs outline-none text-center"
-                />
-                <button
-                  type="submit"
-                  className="px-2.5 py-2 rounded-xl bg-[#007AFF] text-white text-xs font-bold"
-                >
-                  Aggiungi
-                </button>
-              </div>
-            </form>
+              <Plus className="w-4 h-4" />
+              Registra Pasto o Macro
+            </button>
           </section>
 
           {/* Today's Entries */}
           {macroDay.entries.length > 0 && (
-            <section className="card-surface p-4 space-y-2">
-              <h3 className="text-sm font-bold">
+            <section className="space-y-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-tertiary)] px-1">
                 Registrati oggi ({macroDay.entries.length})
               </h3>
-              <div className="space-y-1.5">
+              <div className="ios-grouped">
                 {macroDay.entries.map((entry) => (
                   <div
                     key={entry.id}
-                    className="card-elevated px-3 py-2 flex items-center justify-between gap-2"
+                    className="ios-row px-4 py-3 flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold truncate">
+                      <div className="text-sm font-semibold truncate">
                         {entry.label}
                       </div>
-                      <div className="text-[11px] text-[var(--text-tertiary)] tabular-nums">
+                      <div className="text-xs text-[var(--text-tertiary)] tabular-nums">
                         {entry.kcal} kcal · {entry.protein}P · {entry.carbs}C ·{" "}
                         {entry.fat}G
                       </div>
@@ -663,10 +532,10 @@ export function DietaChefView() {
                     <button
                       type="button"
                       onClick={() => removeMacroEntry(entry.id, todayIso)}
-                      className="p-1.5 rounded-lg text-[var(--text-tertiary)] hover:text-[#FA114F]"
-                      aria-label="Elimina voce"
+                      className="p-2 text-[var(--text-tertiary)] hover:text-[#FA114F]"
+                      aria-label="Rimuovi"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 ))}
@@ -674,334 +543,440 @@ export function DietaChefView() {
             </section>
           )}
 
-          {/* Raw food equivalents + Supplements */}
-          <section className="card-surface p-4 space-y-3">
-            <h3 className="text-sm font-bold">Equivalenze Pratiche (dal PT)</h3>
-            <div className="grid grid-cols-3 gap-2 text-center">
-              <div className="card-elevated p-2.5">
-                <div className="text-[11px] text-[var(--text-secondary)]">
-                  Proteine (~{target.protein}g)
-                </div>
-                <div className="text-xs font-bold mt-0.5 tabular-nums">
-                  ~{Math.round((target.protein / 24) * 100)}g carne/pesce crudo
-                </div>
-              </div>
-              <div className="card-elevated p-2.5">
-                <div className="text-[11px] text-[var(--text-secondary)]">
-                  Carbo (~{target.carbs}g)
-                </div>
-                <div className="text-xs font-bold mt-0.5 tabular-nums">
-                  ~{Math.round((target.carbs / 79) * 100)}g riso o pasta
-                </div>
-              </div>
-              <div className="card-elevated p-2.5">
-                <div className="text-[11px] text-[var(--text-secondary)]">
-                  Grassi (~{target.fat}g)
-                </div>
-                <div className="text-xs font-bold mt-0.5 tabular-nums">
-                  ~{target.fat}g olio / {Math.round((target.fat / 55) * 100)}g noci
-                </div>
-              </div>
-            </div>
+          {/* Compact Collapsible Equivalents & Supplements */}
+          <section className="card-surface overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowEquivalents((v) => !v)}
+              className="w-full px-5 py-4 flex items-center justify-between text-left"
+            >
+              <span className="text-sm font-semibold">
+                Equivalenze a crudo & Integratori
+              </span>
+              {showEquivalents ? (
+                <ChevronUp className="w-4 h-4 text-[var(--text-tertiary)]" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-[var(--text-tertiary)]" />
+              )}
+            </button>
 
-            <div className="pt-2 border-t border-[var(--border-subtle)]">
-              <div className="text-xs font-bold text-[var(--text-secondary)] mb-2">
-                Integrazione giornaliera (facoltativa)
+            {showEquivalents && (
+              <div className="px-5 pb-5 space-y-4 border-t border-[var(--border-subtle)] pt-3">
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="card-elevated p-3">
+                    <div className="text-[11px] text-[var(--text-tertiary)]">
+                      Proteine
+                    </div>
+                    <div className="text-xs font-bold mt-0.5 tabular-nums">
+                      ~{Math.round((target.protein / 24) * 100)}g carne/pesce
+                    </div>
+                  </div>
+                  <div className="card-elevated p-3">
+                    <div className="text-[11px] text-[var(--text-tertiary)]">
+                      Carbo
+                    </div>
+                    <div className="text-xs font-bold mt-0.5 tabular-nums">
+                      ~{Math.round((target.carbs / 79) * 100)}g pasta/riso
+                    </div>
+                  </div>
+                  <div className="card-elevated p-3">
+                    <div className="text-[11px] text-[var(--text-tertiary)]">
+                      Grassi
+                    </div>
+                    <div className="text-xs font-bold mt-0.5 tabular-nums">
+                      ~{target.fat}g olio EVO
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {state.supplements
+                    .filter((s) => s.active)
+                    .map((sup) => {
+                      const checked = macroDay.supplementsChecked.includes(
+                        sup.id
+                      );
+                      return (
+                        <button
+                          key={sup.id}
+                          type="button"
+                          onClick={() => toggleSupplement(sup.id, todayIso)}
+                          className={`px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition ${
+                            checked
+                              ? "bg-[#34C759]/15 text-[#34C759]"
+                              : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                          }`}
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          {sup.name}
+                        </button>
+                      );
+                    })}
+                </div>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {state.supplements
-                  .filter((s) => s.active)
-                  .map((sup) => {
-                    const checked = macroDay.supplementsChecked.includes(sup.id);
-                    return (
-                      <button
-                        key={sup.id}
-                        type="button"
-                        onClick={() => toggleSupplement(sup.id, todayIso)}
-                        className={`px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition ${
-                          checked
-                            ? "bg-[#34C759]/15 text-[#34C759]"
-                            : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
-                        }`}
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                        {sup.name}
-                      </button>
-                    );
-                  })}
-              </div>
-            </div>
+            )}
           </section>
         </div>
       )}
 
-      {/* Shopping List Modal */}
-      {showShoppingModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center">
-          <div className="w-full max-w-xl bg-[var(--bg-canvas)] rounded-t-3xl sm:rounded-3xl max-h-[88vh] flex flex-col overflow-hidden border border-[var(--border-subtle)]">
-            <div className="px-4 py-3.5 bg-[var(--bg-card)] border-b border-[var(--border-subtle)] flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-bold">
-                  Lista della Spesa (×{state.athlete.householdSize} persone)
-                </h3>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  Aggregata per l&apos;intera settimana dal piano Chef
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleCopyText(
-                      formatPlanForWhatsApp(state.chefPlan, allRecipes, "shopping"),
-                      "Lista copiata!"
-                    )
-                  }
-                  className="px-3 py-1.5 rounded-full bg-[#007AFF] text-white text-xs font-semibold flex items-center gap-1"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  {copiedMsg || "Copia"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowShoppingModal(false)}
-                  className="w-8 h-8 rounded-full bg-[var(--bg-subtle)] flex items-center justify-center"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
+      {/* Chef Actions BottomSheet (WhatsApp, Copy, Regenerate, Custom Dish, 7-Day View) */}
+      <BottomSheet
+        open={showChefActionsSheet}
+        title="Menu & Azioni Chef"
+        subtitle={`Condividi o rigenera il piano per ${householdSize} persone`}
+        onClose={() => setShowChefActionsSheet(false)}
+      >
+        <div className="space-y-5">
+          {/* WhatsApp / Copy */}
+          <div className="space-y-2">
+            <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-tertiary)]">
+              Invia allo Chef
             </div>
-
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {shoppingGroups.map((grp) => (
-                <div key={grp.aisle} className="card-surface p-3.5 space-y-2">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-[#5E5CE6]">
-                    {grp.aisle}
-                  </h4>
-                  <div className="space-y-1.5">
-                    {grp.items.map((item) => {
-                      const checked =
-                        state.chefPlan.checkedShoppingKeys.includes(item.key);
-                      const scaledAmt = Math.round(
-                        item.totalAmount * householdScale
-                      );
-                      return (
-                        <button
-                          key={item.key}
-                          type="button"
-                          onClick={() => toggleShoppingItem(item.key)}
-                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left text-xs transition ${
-                            checked
-                              ? "bg-[#34C759]/10 text-[var(--text-tertiary)] line-through"
-                              : "bg-[var(--bg-elevated)] text-[var(--text-primary)]"
-                          }`}
-                        >
-                          <span className="font-medium">{item.name}</span>
-                          <span className="font-bold tabular-nums shrink-0">
-                            {scaledAmt} {item.unit}
-                          </span>
-                        </button>
-                      );
-                    })}
+            <div className="ios-grouped">
+              {(
+                [
+                  { mode: "day", title: "Menù di Oggi" },
+                  { mode: "week", title: "Menù Settimana Intera" },
+                  { mode: "shopping", title: "Lista della Spesa ×5" },
+                ] as const
+              ).map((opt) => {
+                const text = formatPlanForWhatsApp(
+                  state.chefPlan,
+                  allRecipes,
+                  opt.mode,
+                  selectedDay
+                );
+                return (
+                  <div
+                    key={opt.mode}
+                    className="ios-row px-4 py-3 flex items-center justify-between gap-2"
+                  >
+                    <span className="text-sm font-medium">{opt.title}</span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText(text, "Copiato!")}
+                        className="px-3 py-1.5 rounded-full bg-[var(--bg-subtle)] text-xs font-semibold"
+                      >
+                        Copia
+                      </button>
+                      <a
+                        href={`https://wa.me/?text=${encodeURIComponent(text)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1.5 rounded-full bg-[#34C759] text-white text-xs font-semibold"
+                      >
+                        WhatsApp
+                      </a>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Share with Chef Modal */}
-      {showShareModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
-          <div className="w-full max-w-md card-surface p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold">Invia allo Chef di casa</h3>
-              <button
-                type="button"
-                onClick={() => setShowShareModal(false)}
-                className="p-1.5 rounded-full bg-[var(--bg-subtle)]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-[var(--text-secondary)]">
-              Scegli cosa inviare su WhatsApp o copiare negli appunti per chi
-              cucina per tutti e {state.athlete.householdSize}.
-            </p>
-
-            {(
-              [
-                { mode: "day", title: "Menù di Oggi (con dosi ×5)" },
-                { mode: "week", title: "Menù di Tutta la Settimana" },
-                { mode: "shopping", title: "Lista della Spesa Completa" },
-              ] as const
-            ).map((opt) => {
-              const text = formatPlanForWhatsApp(
-                state.chefPlan,
-                allRecipes,
-                opt.mode,
-                selectedDay
-              );
-              return (
-                <div
-                  key={opt.mode}
-                  className="card-elevated p-3 flex items-center justify-between gap-2"
-                >
-                  <span className="text-xs font-bold">{opt.title}</span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleCopyText(text, "Copiato!")}
-                      className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-card)] text-xs font-semibold border border-[var(--border-subtle)]"
-                    >
-                      Copia
-                    </button>
-                    <a
-                      href={`https://wa.me/?text=${encodeURIComponent(text)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-2.5 py-1.5 rounded-xl bg-[#34C759] text-white text-xs font-semibold"
-                    >
-                      WhatsApp
-                    </a>
-                  </div>
-                </div>
-              );
-            })}
-
             {copiedMsg && (
               <div className="text-center text-xs font-semibold text-[#34C759]">
                 {copiedMsg}
               </div>
             )}
           </div>
-        </div>
-      )}
 
-      {/* Custom Family Recipe Modal */}
-      {showCustomRecipeModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
-          <form
-            onSubmit={handleSaveCustomRecipe}
-            className="w-full max-w-md card-surface p-5 space-y-3 max-h-[90vh] overflow-y-auto"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold">Nuovo Piatto di Casa (×5)</h3>
-              <button
-                type="button"
-                onClick={() => setShowCustomRecipeModal(false)}
-                className="p-1.5 rounded-full bg-[var(--bg-subtle)]"
-              >
-                <X className="w-4 h-4" />
-              </button>
+          {/* Regenerate week with focus */}
+          <div className="space-y-2">
+            <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-tertiary)]">
+              Rigenera Settimana con Stile
             </div>
+            <div className="flex flex-wrap gap-1.5">
+              {FILTER_OPTIONS.map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  onClick={() => {
+                    regenerateChefPlan(f.key === "tutti" ? undefined : f.key);
+                    setShowChefActionsSheet(false);
+                  }}
+                  className="px-3.5 py-2 rounded-full bg-[var(--bg-subtle)] text-xs font-semibold flex items-center gap-1 active:scale-95 transition"
+                >
+                  <Sparkles className="w-3 h-3 text-[#5E5CE6]" />
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
 
+          {/* Extra tools */}
+          <div className="grid grid-cols-2 gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setShowFullWeek((w) => !w);
+                setShowChefActionsSheet(false);
+              }}
+              className="h-11 rounded-2xl bg-[var(--bg-subtle)] text-xs font-semibold"
+            >
+              {showFullWeek ? "Vista Giorno" : "Vista 7 Giorni"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowChefActionsSheet(false);
+                setShowCustomRecipeSheet(true);
+              }}
+              className="h-11 rounded-2xl bg-[var(--accent-primary)] text-white text-xs font-semibold"
+            >
+              + Piatto di Casa
+            </button>
+          </div>
+        </div>
+      </BottomSheet>
+
+      {/* Shopping List BottomSheet */}
+      <BottomSheet
+        open={showShoppingSheet}
+        title={`Lista Spesa (×${householdSize})`}
+        subtitle="Aggregata per l'intera settimana"
+        onClose={() => setShowShoppingSheet(false)}
+        headerAction={
+          <button
+            type="button"
+            onClick={() =>
+              handleCopyText(
+                formatPlanForWhatsApp(state.chefPlan, allRecipes, "shopping"),
+                "Copiata!"
+              )
+            }
+            className="h-8 px-3 rounded-full bg-[var(--accent-primary)] text-white text-xs font-semibold flex items-center gap-1"
+          >
+            <Copy className="w-3 h-3" />
+            {copiedMsg || "Copia"}
+          </button>
+        }
+      >
+        <div className="space-y-4">
+          {shoppingGroups.map((grp) => (
+            <div key={grp.aisle} className="space-y-1.5">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-tertiary)] px-1">
+                {grp.aisle}
+              </h4>
+              <div className="ios-grouped">
+                {grp.items.map((item) => {
+                  const checked =
+                    state.chefPlan.checkedShoppingKeys.includes(item.key);
+                  const scaledAmt = Math.round(
+                    item.totalAmount * householdScale
+                  );
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => toggleShoppingItem(item.key)}
+                      className={`ios-row w-full px-4 py-3 flex items-center justify-between gap-2 text-left text-sm transition ${
+                        checked
+                          ? "text-[var(--text-tertiary)] line-through"
+                          : "text-[var(--text-primary)]"
+                      }`}
+                    >
+                      <span>{item.name}</span>
+                      <span className="font-semibold tabular-nums shrink-0 text-xs text-[var(--text-secondary)]">
+                        {scaledAmt} {item.unit}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      </BottomSheet>
+
+      {/* Quick Macro Entry Sheet */}
+      <BottomSheet
+        open={showMacroSheet}
+        title="Registra Macro"
+        subtitle="Preset 1-tap o inserimento veloce a stima"
+        onClose={() => setShowMacroSheet(false)}
+      >
+        <div className="space-y-4">
+          <div className="ios-grouped">
+            {QUICK_MACROS.map((q) => (
+              <button
+                key={q.label}
+                type="button"
+                onClick={() => {
+                  addMacroEntry({
+                    label: q.label,
+                    protein: q.protein,
+                    carbs: q.carbs,
+                    fat: q.fat,
+                    kcal: q.protein * 4 + q.carbs * 4 + q.fat * 9,
+                    source: "quick",
+                  });
+                  setShowMacroSheet(false);
+                }}
+                className="ios-row w-full px-4 py-3 flex items-center justify-between text-left active:bg-[var(--bg-elevated)]"
+              >
+                <div>
+                  <div className="text-sm font-semibold">{q.label}</div>
+                  <div className="text-xs text-[var(--text-tertiary)] tabular-nums">
+                    {q.sub}
+                  </div>
+                </div>
+                <Plus className="w-4 h-4 text-[var(--accent-primary)]" />
+              </button>
+            ))}
+          </div>
+
+          <form onSubmit={handleManualAdd} className="space-y-2.5">
+            <div className="text-xs font-semibold text-[var(--text-secondary)]">
+              Stima manuale
+            </div>
             <input
               type="text"
-              placeholder="Nome del piatto (es. Pasta al forno della mamma)"
-              value={crTitle}
-              onChange={(e) => setCrTitle(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-[var(--bg-subtle)] text-sm outline-none"
-              required
+              placeholder="Nome pasto"
+              value={manualLabel}
+              onChange={(e) => setManualLabel(e.target.value)}
+              className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-elevated)] outline-none"
             />
-
             <div className="grid grid-cols-3 gap-2">
-              <select
-                value={crMealType}
-                onChange={(e) =>
-                  setCrMealType(e.target.value as "pranzo" | "cena" | "entrambi")
-                }
-                className="px-2.5 py-2 rounded-xl bg-[var(--bg-subtle)] text-xs outline-none"
-              >
-                <option value="pranzo">Pranzo</option>
-                <option value="cena">Cena</option>
-                <option value="entrambi">Entrambi</option>
-              </select>
-              <select
-                value={crCategory}
-                onChange={(e) => setCrCategory(e.target.value as ChefCategory)}
-                className="px-2.5 py-2 rounded-xl bg-[var(--bg-subtle)] text-xs outline-none"
-              >
-                <option value="carne">Carne</option>
-                <option value="pesce">Pesce</option>
-                <option value="pasta">Pasta</option>
-                <option value="piatto_unico">Piatto Unico</option>
-                <option value="vegetariano">Vegetariano</option>
-                <option value="weekend">Weekend</option>
-              </select>
               <input
                 type="number"
-                value={crMinutes}
-                onChange={(e) => setCrMinutes(Number(e.target.value))}
-                placeholder="Min"
-                className="px-2.5 py-2 rounded-xl bg-[var(--bg-subtle)] text-xs outline-none text-center"
+                inputMode="numeric"
+                placeholder="Pro (g)"
+                value={manualP}
+                onChange={(e) => setManualP(e.target.value)}
+                className="h-11 px-2 rounded-xl bg-[var(--bg-elevated)] text-center outline-none"
+              />
+              <input
+                type="number"
+                inputMode="numeric"
+                placeholder="Carbo (g)"
+                value={manualC}
+                onChange={(e) => setManualC(e.target.value)}
+                className="h-11 px-2 rounded-xl bg-[var(--bg-elevated)] text-center outline-none"
+              />
+              <input
+                type="number"
+                inputMode="numeric"
+                placeholder="Grassi (g)"
+                value={manualF}
+                onChange={(e) => setManualF(e.target.value)}
+                className="h-11 px-2 rounded-xl bg-[var(--bg-elevated)] text-center outline-none"
               />
             </div>
-
-            <textarea
-              rows={2}
-              placeholder="Ingredienti per 5 (uno per riga)..."
-              value={crIngredientsText}
-              onChange={(e) => setCrIngredientsText(e.target.value)}
-              className="w-full p-2.5 rounded-xl bg-[var(--bg-subtle)] text-xs outline-none resize-none"
-            />
-
-            <textarea
-              rows={2}
-              placeholder="Passaggi rapidi (uno per riga)..."
-              value={crStepsText}
-              onChange={(e) => setCrStepsText(e.target.value)}
-              className="w-full p-2.5 rounded-xl bg-[var(--bg-subtle)] text-xs outline-none resize-none"
-            />
-
-            <input
-              type="text"
-              placeholder="Adattamento per Gianmaria (es. doppia carne + olio EVO)"
-              value={crTweak}
-              onChange={(e) => setCrTweak(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-[var(--bg-subtle)] text-xs outline-none"
-            />
-
-            <div className="grid grid-cols-3 gap-2">
-              <label className="text-[11px] text-[var(--text-secondary)]">
-                Pro (g)
-                <input
-                  type="number"
-                  value={crPro}
-                  onChange={(e) => setCrPro(Number(e.target.value))}
-                  className="mt-0.5 w-full px-2 py-1.5 rounded-lg bg-[var(--bg-subtle)] text-xs font-bold text-center"
-                />
-              </label>
-              <label className="text-[11px] text-[var(--text-secondary)]">
-                Carbo (g)
-                <input
-                  type="number"
-                  value={crCarb}
-                  onChange={(e) => setCrCarb(Number(e.target.value))}
-                  className="mt-0.5 w-full px-2 py-1.5 rounded-lg bg-[var(--bg-subtle)] text-xs font-bold text-center"
-                />
-              </label>
-              <label className="text-[11px] text-[var(--text-secondary)]">
-                Grassi (g)
-                <input
-                  type="number"
-                  value={crFat}
-                  onChange={(e) => setCrFat(Number(e.target.value))}
-                  className="mt-0.5 w-full px-2 py-1.5 rounded-lg bg-[var(--bg-subtle)] text-xs font-bold text-center"
-                />
-              </label>
-            </div>
-
             <button
               type="submit"
-              className="w-full py-3 rounded-2xl bg-[#007AFF] text-white font-bold text-sm"
+              className="w-full h-12 rounded-2xl bg-[var(--accent-primary)] text-white font-semibold text-sm"
             >
-              Salva Ricetta di Casa
+              Salva
             </button>
           </form>
         </div>
-      )}
+      </BottomSheet>
+
+      {/* Custom Family Recipe Sheet */}
+      <BottomSheet
+        open={showCustomRecipeSheet}
+        title={`Nuovo Piatto di Casa (×${householdSize})`}
+        onClose={() => setShowCustomRecipeSheet(false)}
+      >
+        <form onSubmit={handleSaveCustomRecipe} className="space-y-3">
+          <input
+            type="text"
+            placeholder="Nome del piatto"
+            value={crTitle}
+            onChange={(e) => setCrTitle(e.target.value)}
+            className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-elevated)] outline-none"
+            required
+          />
+          <div className="grid grid-cols-3 gap-2">
+            <select
+              value={crMealType}
+              onChange={(e) =>
+                setCrMealType(e.target.value as "pranzo" | "cena" | "entrambi")
+              }
+              className="h-11 px-2.5 rounded-xl bg-[var(--bg-elevated)] outline-none"
+            >
+              <option value="pranzo">Pranzo</option>
+              <option value="cena">Cena</option>
+              <option value="entrambi">Entrambi</option>
+            </select>
+            <select
+              value={crCategory}
+              onChange={(e) => setCrCategory(e.target.value as ChefCategory)}
+              className="h-11 px-2.5 rounded-xl bg-[var(--bg-elevated)] outline-none"
+            >
+              <option value="carne">Carne</option>
+              <option value="pesce">Pesce</option>
+              <option value="pasta">Pasta</option>
+              <option value="piatto_unico">Unico</option>
+              <option value="vegetariano">Veg</option>
+              <option value="weekend">Weekend</option>
+            </select>
+            <input
+              type="number"
+              value={crMinutes}
+              onChange={(e) => setCrMinutes(Number(e.target.value))}
+              placeholder="Min"
+              className="h-11 px-2 rounded-xl bg-[var(--bg-elevated)] text-center outline-none"
+            />
+          </div>
+          <textarea
+            rows={2}
+            placeholder="Ingredienti per 5 (uno per riga)..."
+            value={crIngredientsText}
+            onChange={(e) => setCrIngredientsText(e.target.value)}
+            className="w-full p-3 rounded-xl bg-[var(--bg-elevated)] outline-none resize-none"
+          />
+          <textarea
+            rows={2}
+            placeholder="Passaggi rapidi (uno per riga)..."
+            value={crStepsText}
+            onChange={(e) => setCrStepsText(e.target.value)}
+            className="w-full p-3 rounded-xl bg-[var(--bg-elevated)] outline-none resize-none"
+          />
+          <input
+            type="text"
+            placeholder="Adattamento Gianmaria (stessa pentola)"
+            value={crTweak}
+            onChange={(e) => setCrTweak(e.target.value)}
+            className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-elevated)] outline-none"
+          />
+          <div className="grid grid-cols-3 gap-2">
+            <label className="text-xs text-[var(--text-secondary)]">
+              Pro (g)
+              <input
+                type="number"
+                value={crPro}
+                onChange={(e) => setCrPro(Number(e.target.value))}
+                className="mt-1 w-full h-11 rounded-xl bg-[var(--bg-elevated)] font-bold text-center outline-none"
+              />
+            </label>
+            <label className="text-xs text-[var(--text-secondary)]">
+              Carbo (g)
+              <input
+                type="number"
+                value={crCarb}
+                onChange={(e) => setCrCarb(Number(e.target.value))}
+                className="mt-1 w-full h-11 rounded-xl bg-[var(--bg-elevated)] font-bold text-center outline-none"
+              />
+            </label>
+            <label className="text-xs text-[var(--text-secondary)]">
+              Grassi (g)
+              <input
+                type="number"
+                value={crFat}
+                onChange={(e) => setCrFat(Number(e.target.value))}
+                className="mt-1 w-full h-11 rounded-xl bg-[var(--bg-elevated)] font-bold text-center outline-none"
+              />
+            </label>
+          </div>
+          <button
+            type="submit"
+            className="w-full h-12 rounded-2xl bg-[var(--accent-primary)] text-white font-semibold text-sm"
+          >
+            Salva Piatto
+          </button>
+        </form>
+      </BottomSheet>
     </div>
   );
 }

@@ -6,11 +6,12 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Edit3,
   ExternalLink,
+  Info,
   Play,
   Plus,
   Trash2,
+  Trophy,
 } from "lucide-react";
 import {
   calculateSessionSetsCount,
@@ -18,12 +19,19 @@ import {
   groupExercisesByJumpSet,
 } from "@/lib/rpe";
 import { useAppStore } from "@/lib/store";
+import { BottomSheet } from "@/components/BottomSheet";
 import { ExerciseLibraryModal } from "@/components/ExerciseLibraryModal";
 import { WorkoutPlayer } from "@/components/WorkoutPlayer";
 
-export function PalestraView() {
+export function PalestraView({
+  onMinimizePlayer,
+}: {
+  onMinimizePlayer: () => void;
+}) {
   const {
     state,
+    lastCompletedWorkout,
+    dismissCompletedSummary,
     setActiveMicrocycle,
     startWorkout,
     updateProgramExercise,
@@ -32,11 +40,11 @@ export function PalestraView() {
   } = useAppStore();
 
   const [showLibrary, setShowLibrary] = useState(false);
+  const [showVolumeSheet, setShowVolumeSheet] = useState(false);
   const [addTargetSessionId, setAddTargetSessionId] = useState<string | null>(
     null
   );
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
-  const [showRules, setShowRules] = useState(false);
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(
     null
   );
@@ -58,59 +66,132 @@ export function PalestraView() {
     );
   }, [state.workoutLogs, activeMc?.id]);
 
-  // If a workout draft is active, show the live player full screen inside Palestra tab
+  // Celebration screen rendered reliably even after activeDraft becomes null
+  if (lastCompletedWorkout) {
+    return (
+      <div className="min-h-[72vh] flex items-center justify-center">
+        <div className="w-full card-surface p-6 text-center space-y-5">
+          <div className="w-16 h-16 mx-auto rounded-full bg-[#34C759]/15 text-[#34C759] flex items-center justify-center">
+            <Trophy className="w-8 h-8" />
+          </div>
+
+          <div className="space-y-1">
+            <h2 className="text-2xl font-bold tracking-tight">
+              Allenamento Salvato
+            </h2>
+            <p className="text-sm text-[var(--text-secondary)]">
+              {lastCompletedWorkout.microcycleLabel} ·{" "}
+              {lastCompletedWorkout.sessionTitle}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5">
+            <div className="card-elevated p-3.5">
+              <div className="text-[11px] text-[var(--text-tertiary)] font-medium">
+                Durata
+              </div>
+              <div className="text-lg font-bold tabular-nums mt-0.5">
+                {lastCompletedWorkout.durationMinutes}m
+              </div>
+            </div>
+            <div className="card-elevated p-3.5">
+              <div className="text-[11px] text-[var(--text-tertiary)] font-medium">
+                Serie
+              </div>
+              <div className="text-lg font-bold tabular-nums mt-0.5">
+                {lastCompletedWorkout.completedSets}
+              </div>
+            </div>
+            <div className="card-elevated p-3.5">
+              <div className="text-[11px] text-[var(--text-tertiary)] font-medium">
+                Volume
+              </div>
+              <div className="text-lg font-bold tabular-nums mt-0.5">
+                {lastCompletedWorkout.totalTonnage} kg
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={dismissCompletedSummary}
+            className="w-full h-12 rounded-2xl bg-[var(--accent-primary)] text-white font-semibold text-sm active:scale-[0.98] transition"
+          >
+            Fatto
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (state.activeDraft) {
-    return <WorkoutPlayer onExit={() => {}} />;
+    return <WorkoutPlayer onMinimize={onMinimizePlayer} />;
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {/* Header */}
-      <header className="flex items-center justify-between gap-2 pt-1">
+      <header className="flex items-end justify-between gap-2 pt-1">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Palestra</h1>
-          <p className="text-xs text-[var(--text-secondary)]">
-            Protocollo 8/9 settimane · Jump Set 1 ↔ 2
+          <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-tertiary)]">
+            Protocollo 8/9 Settimane
           </p>
+          <h1 className="text-[28px] font-bold tracking-tight leading-tight mt-0.5">
+            Palestra
+          </h1>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowLibrary(true)}
-          className="px-3.5 py-2 rounded-full card-surface text-xs font-semibold flex items-center gap-1.5 text-[#007AFF] active:scale-95 transition"
-        >
-          <BookOpen className="w-3.5 h-3.5" />
-          Esercizi ({state.exercises.length})
-        </button>
+        <div className="flex items-center gap-2 pb-0.5">
+          <button
+            type="button"
+            onClick={() => setShowVolumeSheet(true)}
+            aria-label="Volume settimanale e regole PT"
+            className="w-9 h-9 rounded-full card-surface flex items-center justify-center text-[var(--text-secondary)] active:scale-95 transition"
+          >
+            <Info className="w-[18px] h-[18px]" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowLibrary(true)}
+            aria-label="Parco esercizi"
+            className="h-9 px-3.5 rounded-full card-surface text-xs font-semibold text-[var(--accent-primary)] flex items-center gap-1.5 active:scale-95 transition"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            {state.exercises.length}
+          </button>
+        </div>
       </header>
 
-      {/* Microcycle Selector */}
-      <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+      {/* Clean Week Pills */}
+      <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
         {state.microcycles.map((mc) => {
           const active = mc.id === activeMc?.id;
-          const doneCount = state.workoutLogs.filter(
-            (w) => w.microcycleId === mc.id
-          ).length;
+          const doneCount = new Set(
+            state.workoutLogs
+              .filter((w) => w.microcycleId === mc.id)
+              .map((w) => w.sessionId)
+          ).size;
+          const allDone = doneCount >= mc.sessions.length;
+
           return (
             <button
               key={mc.id}
               type="button"
-              onClick={() => setActiveMicrocycle(mc.id)}
-              className={`px-3.5 py-2 rounded-2xl text-xs font-bold whitespace-nowrap transition flex items-center gap-1.5 ${
+              onClick={() => {
+                setActiveMicrocycle(mc.id);
+                setExpandedSessionId(null);
+                setEditingSessionId(null);
+              }}
+              className={`h-9 px-3.5 rounded-full text-xs font-semibold whitespace-nowrap transition flex items-center gap-1.5 ${
                 active
-                  ? "bg-[#007AFF] text-white shadow-xs"
+                  ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
                   : "card-surface text-[var(--text-secondary)]"
               }`}
             >
-              <span>{mc.shortLabel}</span>
-              {doneCount > 0 && (
-                <span
-                  className={`px-1.5 py-0.5 rounded-full text-[10px] ${
-                    active
-                      ? "bg-white/25 text-white"
-                      : "bg-[#34C759]/15 text-[#34C759]"
-                  }`}
-                >
+              <span>S{mc.label.replace("Settimana ", "")}</span>
+              {allDone && <CheckCircle2 className="w-3.5 h-3.5 text-[#34C759]" />}
+              {!allDone && doneCount > 0 && (
+                <span className="text-[10px] opacity-75 tabular-nums">
                   {doneCount}/4
                 </span>
               )}
@@ -119,144 +200,90 @@ export function PalestraView() {
         })}
       </div>
 
-      {/* Weekly Volume Summary & PT Rules */}
-      {activeMc && (
-        <section className="card-surface p-3.5 space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-[var(--text-tertiary)]">
-              Volume {activeMc.label}
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowRules((r) => !r)}
-              className="text-xs font-semibold text-[#5E5CE6] flex items-center gap-1"
-            >
-              Regole PT
-              {showRules ? (
-                <ChevronUp className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5" />
-              )}
-            </button>
-          </div>
-
-          <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-            {weeklyVolume.map((v) => (
-              <span
-                key={v.muscle}
-                className="px-2.5 py-1 rounded-full bg-[var(--bg-subtle)] text-[11px] font-semibold whitespace-nowrap tabular-nums"
-              >
-                {v.muscle}:{" "}
-                <span className="text-[#007AFF]">{v.sets}s</span>
-              </span>
-            ))}
-          </div>
-
-          {showRules && (
-            <div className="pt-2 border-t border-[var(--border-subtle)] space-y-1.5 text-xs text-[var(--text-secondary)]">
-              {state.ptRules.map((rule, idx) => (
-                <p key={idx} className="leading-relaxed">
-                  • {rule}
-                </p>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Sessions List */}
+      {/* 4 Minimal Session Cards */}
       <div className="space-y-3">
         {activeMc?.sessions.map((session) => {
           const isDone = completedInMc.has(session.id);
           const isEditing = editingSessionId === session.id;
-          const isExpanded =
-            isEditing || expandedSessionId === session.id || !isDone;
+          const isExpanded = isEditing || expandedSessionId === session.id;
           const groups = groupExercisesByJumpSet(session.exercises);
           const muscles = Array.from(
             new Set(session.exercises.map((e) => e.targetMuscle))
           );
 
           return (
-            <section key={session.id} className="card-surface p-4 space-y-3">
-              <div className="flex items-start justify-between gap-2">
-                <div
-                  className="min-w-0 flex-1 cursor-pointer"
+            <section key={session.id} className="card-surface overflow-hidden">
+              <div className="p-4 flex items-center justify-between gap-3">
+                <button
+                  type="button"
                   onClick={() =>
-                    setExpandedSessionId(
-                      expandedSessionId === session.id ? null : session.id
-                    )
+                    setExpandedSessionId(isExpanded ? null : session.id)
                   }
+                  className="min-w-0 flex-1 text-left"
                 >
                   <div className="flex items-center gap-2">
-                    <h2 className="text-base font-bold">{session.title}</h2>
+                    <h2 className="text-[17px] font-bold tracking-tight">
+                      {session.title}
+                    </h2>
                     {isDone && (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#34C759]/15 text-[#34C759]">
-                        <CheckCircle2 className="w-3 h-3" /> Fatta
-                      </span>
+                      <CheckCircle2 className="w-4 h-4 text-[#34C759] shrink-0" />
                     )}
+                    <span className="text-[var(--text-tertiary)]">
+                      {isExpanded ? (
+                        <ChevronUp className="w-4 h-4" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4" />
+                      )}
+                    </span>
                   </div>
-                  <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                    {calculateSessionSetsCount(session)} serie ·{" "}
-                    {muscles.slice(0, 4).join(" · ")}
+                  <p className="text-xs text-[var(--text-secondary)] mt-0.5 truncate">
+                    {muscles.slice(0, 4).join(" · ")} ·{" "}
+                    {calculateSessionSetsCount(session)} serie
                   </p>
-                </div>
+                </button>
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEditingSessionId(isEditing ? null : session.id)
-                    }
-                    className={`p-2 rounded-xl transition ${
-                      isEditing
-                        ? "bg-[#5E5CE6] text-white"
-                        : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
-                    }`}
-                    title="Modifica scheda"
-                  >
-                    <Edit3 className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => startWorkout(activeMc.id, session)}
-                    className="px-3.5 py-2 rounded-xl bg-[#007AFF] text-white text-xs font-bold flex items-center gap-1 active:scale-95 transition"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    Inizia
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => startWorkout(activeMc.id, session)}
+                  className={`h-10 px-4 rounded-full text-xs font-semibold flex items-center gap-1.5 shrink-0 active:scale-95 transition ${
+                    isDone
+                      ? "bg-[var(--bg-subtle)] text-[var(--text-primary)]"
+                      : "bg-[var(--accent-primary)] text-white"
+                  }`}
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  {isDone ? "Ripeti" : "Inizia"}
+                </button>
               </div>
 
               {isExpanded && (
-                <div className="space-y-2 pt-1">
+                <div className="px-4 pb-4 pt-1 border-t border-[var(--border-subtle)] space-y-3">
                   {groups.map((grp) => (
                     <div
                       key={grp.group}
-                      className="pl-2.5 border-l-2 border-[#5E5CE6]/45 space-y-1.5"
+                      className="pl-3 border-l-2 border-[#5E5CE6]/45 space-y-2 mt-2.5"
                     >
                       {grp.items.map((ex) => (
                         <div
                           key={ex.id}
-                          className="card-elevated px-3 py-2 flex items-center justify-between gap-2"
+                          className="flex items-center justify-between gap-2 py-1"
                         >
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#5E5CE6]/15 text-[#5E5CE6]">
+                            <div className="text-xs font-semibold truncate">
+                              <span className="text-[#5E5CE6] mr-1.5 font-bold">
                                 {grp.group}
                                 {ex.jumpSetOrder}
                               </span>
-                              <span className="text-[11px] font-medium text-[var(--text-tertiary)] truncate">
-                                {ex.targetMuscle}
-                              </span>
-                            </div>
-                            <div className="text-xs font-semibold truncate mt-0.5">
                               {ex.exerciseName}
+                            </div>
+                            <div className="text-[11px] text-[var(--text-tertiary)]">
+                              {ex.targetMuscle} · Rec. {ex.rest}
                             </div>
 
                             {isEditing && (
-                              <div className="flex items-center gap-2 mt-2">
-                                <label className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1">
-                                  Serie:
+                              <div className="flex items-center gap-3 mt-2">
+                                <label className="text-xs text-[var(--text-secondary)] flex items-center gap-1.5">
+                                  Serie
                                   <input
                                     type="number"
                                     min={1}
@@ -270,11 +297,11 @@ export function PalestraView() {
                                         { sets: Number(e.target.value) || 3 }
                                       )
                                     }
-                                    className="w-12 px-1.5 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-center font-bold"
+                                    className="w-14 h-9 rounded-lg bg-[var(--bg-elevated)] text-center font-bold"
                                   />
                                 </label>
-                                <label className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1">
-                                  Rip:
+                                <label className="text-xs text-[var(--text-secondary)] flex items-center gap-1.5">
+                                  Rip
                                   <input
                                     type="text"
                                     value={ex.repRange}
@@ -286,7 +313,7 @@ export function PalestraView() {
                                         { repRange: e.target.value }
                                       )
                                     }
-                                    className="w-16 px-1.5 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-center font-bold"
+                                    className="w-20 h-9 rounded-lg bg-[var(--bg-elevated)] text-center font-bold"
                                   />
                                 </label>
                               </div>
@@ -296,7 +323,7 @@ export function PalestraView() {
                           <div className="flex items-center gap-2 shrink-0">
                             {!isEditing ? (
                               <>
-                                <span className="text-xs font-bold tabular-nums text-[var(--text-secondary)]">
+                                <span className="text-xs font-semibold tabular-nums text-[var(--text-secondary)]">
                                   {ex.sets}×{ex.repRange}
                                 </span>
                                 {ex.videoUrl && (
@@ -304,8 +331,8 @@ export function PalestraView() {
                                     href={ex.videoUrl}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="text-[#FA114F]"
-                                    title="Apri video"
+                                    className="text-[var(--text-tertiary)] hover:text-[var(--accent-primary)] p-1"
+                                    aria-label="Video"
                                   >
                                     <ExternalLink className="w-3.5 h-3.5" />
                                   </a>
@@ -321,10 +348,10 @@ export function PalestraView() {
                                     ex.id
                                   )
                                 }
-                                className="p-1.5 rounded-lg bg-[#FA114F]/12 text-[#FA114F]"
-                                title="Rimuovi esercizio"
+                                className="p-2 rounded-lg text-[#FA114F]"
+                                aria-label="Rimuovi"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <Trash2 className="w-4 h-4" />
                               </button>
                             )}
                           </div>
@@ -333,16 +360,27 @@ export function PalestraView() {
                     </div>
                   ))}
 
-                  {isEditing && (
+                  <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between">
                     <button
                       type="button"
-                      onClick={() => setAddTargetSessionId(session.id)}
-                      className="w-full py-2.5 rounded-xl border border-dashed border-[#007AFF]/50 text-[#007AFF] text-xs font-semibold flex items-center justify-center gap-1"
+                      onClick={() =>
+                        setEditingSessionId(isEditing ? null : session.id)
+                      }
+                      className="text-xs font-semibold text-[var(--text-secondary)]"
                     >
-                      <Plus className="w-3.5 h-3.5" /> Aggiungi esercizio alla{" "}
-                      {session.title}
+                      {isEditing ? "Fine modifica" : "Modifica scheda"}
                     </button>
-                  )}
+
+                    {isEditing && (
+                      <button
+                        type="button"
+                        onClick={() => setAddTargetSessionId(session.id)}
+                        className="text-xs font-semibold text-[var(--accent-primary)] flex items-center gap-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Aggiungi esercizio
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </section>
@@ -350,16 +388,49 @@ export function PalestraView() {
         })}
       </div>
 
-      {/* Browse 192 Exercises Modal */}
+      {/* Weekly Volume & PT Rules Sheet */}
+      <BottomSheet
+        open={showVolumeSheet}
+        title={activeMc?.label || "Dettagli Settimana"}
+        subtitle="Volume settimanale per muscolo e note del PT"
+        onClose={() => setShowVolumeSheet(false)}
+      >
+        <div className="space-y-4">
+          <div className="ios-grouped">
+            {weeklyVolume.map((v) => (
+              <div
+                key={v.muscle}
+                className="ios-row px-4 py-2.5 flex items-center justify-between text-sm"
+              >
+                <span>{v.muscle}</span>
+                <span className="font-bold tabular-nums text-[var(--accent-primary)]">
+                  {v.sets} serie
+                </span>
+              </div>
+            ))}
+          </div>
+
+          {state.ptRules.length > 0 && (
+            <div className="card-elevated p-4 space-y-1.5 text-xs text-[var(--text-secondary)] leading-relaxed">
+              <div className="font-bold uppercase tracking-wider text-[11px] text-[var(--text-tertiary)]">
+                Note del PT
+              </div>
+              {state.ptRules.map((r, i) => (
+                <p key={i}>• {r}</p>
+              ))}
+            </div>
+          )}
+        </div>
+      </BottomSheet>
+
       <ExerciseLibraryModal
         open={showLibrary}
         onClose={() => setShowLibrary(false)}
       />
 
-      {/* Add Exercise to Session Modal */}
       <ExerciseLibraryModal
         open={Boolean(addTargetSessionId)}
-        title="Aggiungi Esercizio alla Sessione"
+        title="Aggiungi Esercizio"
         onClose={() => setAddTargetSessionId(null)}
         onSelect={(ex) => {
           if (activeMc && addTargetSessionId) {

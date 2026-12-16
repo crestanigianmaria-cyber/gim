@@ -821,6 +821,43 @@ export const CHEF_RECIPES: ChefRecipe[] = [
   },
 ];
 
+export function createDefaultWeeklyChefPlan(): WeeklyChefPlan {
+  return {
+    weekStartIso: "2026-01-05",
+    days: {
+      lun: {
+        pranzoRecipeId: "r-pasta-ragu-tacchino",
+        cenaRecipeId: "r-salmone-crosta-mandorle",
+      },
+      mar: {
+        pranzoRecipeId: "r-orzo-pollo-pesto-pomodorini",
+        cenaRecipeId: "r-tagliata-manzo-patate",
+      },
+      mer: {
+        pranzoRecipeId: "r-risotto-zucchine-gamberi",
+        cenaRecipeId: "r-straccetti-pollo-avocado-wrap",
+      },
+      gio: {
+        pranzoRecipeId: "r-gnocchi-pesto-pollo",
+        cenaRecipeId: "r-orata-forno-patate-pomodorini",
+      },
+      ven: {
+        pranzoRecipeId: "r-pasta-tonno-olive-capperi",
+        cenaRecipeId: "r-frittatona-forno-prosciutto",
+      },
+      sab: {
+        pranzoRecipeId: "r-pasta-salsiccia-funghi-stracchino",
+        cenaRecipeId: "r-hamburger-casa-patate",
+      },
+      dom: {
+        pranzoRecipeId: "r-lasagne-ragu-ricotta",
+        cenaRecipeId: "r-piatto-freddo-bresaola-bufala-avocado",
+      },
+    },
+    checkedShoppingKeys: [],
+  };
+}
+
 export function generateWeeklyChefPlan(
   recipes: ChefRecipe[],
   filterCategory?: ChefCategory | "veloce" | "alto_proteico"
