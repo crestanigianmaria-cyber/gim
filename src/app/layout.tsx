@@ -1,16 +1,31 @@
 import type { Metadata, Viewport } from "next";
+import { Barlow, Barlow_Condensed } from "next/font/google";
 import { PwaRegister } from "@/components/PwaRegister";
 import { AppStoreProvider } from "@/lib/store";
 import "./globals.css";
 
+const barlowCondensed = Barlow_Condensed({
+  subsets: ["latin"],
+  weight: ["700", "800"],
+  variable: "--font-display",
+  display: "swap",
+});
+
+const barlow = Barlow({
+  subsets: ["latin"],
+  weight: ["400", "600", "700"],
+  variable: "--font-body",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "G-Fit · Gym & Chef",
+  title: "G-Fit · Ghisa",
   description:
-    "Il tuo gym tracker da iPhone e piano cucina per 5 persone, basato sul tuo protocollo.",
+    "Tracker palestra mobile ad alto contrasto per allenarsi con una mano sola.",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
-    statusBarStyle: "default",
+    statusBarStyle: "black-translucent",
     title: "G-Fit",
   },
   icons: {
@@ -25,28 +40,9 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
   viewportFit: "cover",
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#F2F2F7" },
-    { media: "(prefers-color-scheme: dark)", color: "#000000" },
-  ],
+  themeColor: "#0B0C0A",
 };
-
-const themeInitScript = `
-(function(){
-  try {
-    var cached = localStorage.getItem('gfit_theme_cache') || 'light';
-    var resolved = cached;
-    if (cached === 'system') {
-      resolved = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-    }
-    document.documentElement.setAttribute('data-theme', resolved);
-  } catch (e) {
-    document.documentElement.setAttribute('data-theme', 'light');
-  }
-})();
-`;
 
 export default function RootLayout({
   children,
@@ -54,11 +50,13 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="it" data-theme="light" suppressHydrationWarning>
-      <head>
-        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
-      </head>
-      <body className="antialiased selection:bg-[#007AFF]/20">
+    <html
+      lang="it"
+      data-theme="dark"
+      className={`${barlowCondensed.variable} ${barlow.variable}`}
+      suppressHydrationWarning
+    >
+      <body className="antialiased selection:bg-[#C8F532] selection:text-[#101300]">
         <PwaRegister />
         <AppStoreProvider>{children}</AppStoreProvider>
       </body>

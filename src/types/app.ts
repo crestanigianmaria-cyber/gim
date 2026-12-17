@@ -1,4 +1,5 @@
 export type ThemeMode = "light" | "dark" | "system";
+export type WeightUnit = "kg" | "lb";
 
 export type ReferenceLift = {
   pattern: string;
@@ -30,6 +31,8 @@ export type Exercise = {
   videoUrl?: string;
   notes?: string;
   isCustom?: boolean;
+  defaultRestSeconds?: number;
+  weightStepKg?: number;
 };
 
 export type ProgramExercise = {
@@ -43,6 +46,8 @@ export type ProgramExercise = {
   sets: number;
   repRange: string;
   rest: string;
+  restSeconds?: number;
+  weightStepKg?: number;
   targetPct?: number;
   targetLoad?: number;
   targetRpe?: number;
@@ -72,6 +77,7 @@ export type SetLog = {
   rpe: number | null;
   e1rm: number | null;
   completed: boolean;
+  isWarmup?: boolean;
 };
 
 export type ExerciseWorkoutLog = {
@@ -107,6 +113,10 @@ export type ActiveWorkoutDraft = {
   sessionTitle: string;
   startedAt: string;
   exercises: ExerciseWorkoutLog[];
+  activeExerciseIndex?: number;
+  restTimerEndsAt?: number | null;
+  restTimerTotalSeconds?: number;
+  skippedExerciseIds?: string[];
 };
 
 export type MacroProfileId = "weekday" | "weekend";
@@ -217,6 +227,8 @@ export type AppState = {
   version: number;
   updatedAt: string;
   theme: ThemeMode;
+  unit: WeightUnit;
+  soundEnabled: boolean;
   activeMicrocycleId: string;
   athlete: AthleteProfile;
   ptRules: string[];

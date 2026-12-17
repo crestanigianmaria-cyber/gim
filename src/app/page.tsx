@@ -6,10 +6,11 @@ import { DietaChefView } from "@/components/DietaChefView";
 import { OggiView } from "@/components/OggiView";
 import { PalestraView } from "@/components/PalestraView";
 import { ProgressiView } from "@/components/ProgressiView";
+import { StoricoView } from "@/components/StoricoView";
 import { useAppStore } from "@/lib/store";
 
 export default function HomePage() {
-  const { state, startWorkout } = useAppStore();
+  const { state, lastCompletedWorkout, startWorkout } = useAppStore();
   const [activeTab, setActiveTab] = useState<TabKey>("oggi");
 
   const handleStartNextWorkout = (
@@ -25,13 +26,15 @@ export default function HomePage() {
   };
 
   const inFocusedPlayer =
-    activeTab === "palestra" && Boolean(state.activeDraft);
+    activeTab === "palestra" &&
+    (Boolean(state.activeDraft) || Boolean(lastCompletedWorkout));
 
   return (
     <AppShell
       activeTab={activeTab}
       onSelectTab={setActiveTab}
       hasActiveWorkout={Boolean(state.activeDraft)}
+      activeSessionTitle={state.activeDraft?.sessionTitle}
       hideChrome={inFocusedPlayer}
       onResumeWorkout={() => setActiveTab("palestra")}
     >
@@ -42,10 +45,16 @@ export default function HomePage() {
         />
       )}
       {activeTab === "palestra" && (
-        <PalestraView onMinimizePlayer={() => setActiveTab("oggi")} />
+        <PalestraView
+          onMinimizePlayer={() => setActiveTab("oggi")}
+          onGoHome={() => setActiveTab("oggi")}
+        />
       )}
-      {activeTab === "dieta" && <DietaChefView />}
+      {activeTab === "storico" && (
+        <StoricoView onStartWorkout={() => setActiveTab("palestra")} />
+      )}
       {activeTab === "progressi" && <ProgressiView />}
+      {activeTab === "dieta" && <DietaChefView />}
     </AppShell>
   );
 }

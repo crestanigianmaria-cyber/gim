@@ -1,5 +1,7 @@
-const CACHE_NAME = "gfit-cache-v1";
+const CACHE_NAME = "gfit-ghisa-cache-v2";
 const STATIC_ASSETS = ["/", "/manifest.json"];
+
+let pendingRestTimer = null;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -17,6 +19,69 @@ self.addEventListener("activate", (event) => {
     )
   );
   self.clients.claim();
+});
+
+self.addEventListener("message", (event) => {
+  const data = event.data;
+  if (!data || typeof data !== "object") return;
+
+  if (data.type === "CANCEL_REST_NOTIFICATION") {
+    if (pendingRestTimer) {
+      clearTimeout(pendingRestTimer);
+      pendingRestTimer = null;
+    }
+    return;
+  }
+
+  if (data.type === "SCHEDULE_REST_NOTIFICATION") {
+    if (pendingRestTimer) {
+      clearTimeout(pendingRestTimer);
+      pendingRestTimer = null;
+    }
+    const delayMs = Math.max(0, Number(data.endsAt || 0) - Date.now());
+    if (delayMs <= 0) return;
+
+    const title = data.title || "Pausa terminata";
+    const body = data.body || "Pronto per la prossima serie.";
+
+    pendingRestTimer = setTimeout(() => {
+      pendingRestTimer = null;
+      self.clients
+        .matchAll({ type: "window", includeUncontrolled: true })
+        .then((clients) => {
+          const anyVisible = clients.some(
+            (c) => c.visibilityState === "visible"
+          );
+          if (!anyVisible && self.registration && self.registration.showNotification) {
+            return self.registration.showNotification(title, {
+              body,
+              tag: "ghisa-rest-complete",
+              icon: "/icons/icon-192.png",
+              badge: "/icons/icon-192.png",
+              vibrate: [220, 80, 220, 80, 320],
+              renotify: true,
+            });
+          }
+        })
+        .catch(() => {});
+    }, delayMs);
+  }
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((clients) => {
+        for (const client of clients) {
+          if ("focus" in client) return client.focus();
+        }
+        if (self.clients.openWindow) {
+          return self.clients.openWindow("/");
+        }
+      })
+  );
 });
 
 self.addEventListener("fetch", (event) => {

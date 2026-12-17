@@ -441,7 +441,7 @@ export function DietaChefView() {
                             className={`h-9 px-3.5 rounded-full text-xs font-semibold flex items-center gap-1 active:scale-95 transition ${
                               logged
                                 ? "bg-[#34C759]/15 text-[#34C759]"
-                                : "bg-[var(--accent-primary)] text-white"
+                                : "bg-[var(--ghisa-accent)] text-[var(--ghisa-on-accent)]"
                             }`}
                           >
                             {logged ? (
@@ -501,7 +501,7 @@ export function DietaChefView() {
             <button
               type="button"
               onClick={() => setShowMacroSheet(true)}
-              className="w-full h-12 rounded-2xl bg-[var(--accent-primary)] text-white font-semibold text-sm flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
+              className="w-full h-12 rounded-2xl bg-[var(--ghisa-accent)] text-[var(--ghisa-on-accent)] font-semibold text-sm flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
             >
               <Plus className="w-4 h-4" />
               Registra Pasto o Macro
@@ -664,7 +664,7 @@ export function DietaChefView() {
                         href={`https://wa.me/?text=${encodeURIComponent(text)}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="px-3 py-1.5 rounded-full bg-[#34C759] text-white text-xs font-semibold"
+                        className="px-3.5 py-2 rounded-full bg-[var(--ghisa-accent)] text-[var(--ghisa-on-accent)] text-[14px] font-bold"
                       >
                         WhatsApp
                       </a>
@@ -721,7 +721,7 @@ export function DietaChefView() {
                 setShowChefActionsSheet(false);
                 setShowCustomRecipeSheet(true);
               }}
-              className="h-11 rounded-2xl bg-[var(--accent-primary)] text-white text-xs font-semibold"
+              className="h-11 rounded-2xl bg-[var(--ghisa-accent)] text-[var(--ghisa-on-accent)] text-xs font-semibold"
             >
               + Piatto di Casa
             </button>
@@ -744,7 +744,7 @@ export function DietaChefView() {
                 "Copiata!"
               )
             }
-            className="h-8 px-3 rounded-full bg-[var(--accent-primary)] text-white text-xs font-semibold flex items-center gap-1"
+            className="h-8 px-3 rounded-full bg-[var(--ghisa-accent)] text-[var(--ghisa-on-accent)] text-xs font-semibold flex items-center gap-1"
           >
             <Copy className="w-3 h-3" />
             {copiedMsg || "Copia"}
@@ -864,7 +864,7 @@ export function DietaChefView() {
             </div>
             <button
               type="submit"
-              className="w-full h-12 rounded-2xl bg-[var(--accent-primary)] text-white font-semibold text-sm"
+              className="w-full h-12 rounded-2xl bg-[var(--ghisa-accent)] text-[var(--ghisa-on-accent)] font-semibold text-sm"
             >
               Salva
             </button>
@@ -971,7 +971,7 @@ export function DietaChefView() {
           </div>
           <button
             type="submit"
-            className="w-full h-12 rounded-2xl bg-[var(--accent-primary)] text-white font-semibold text-sm"
+            className="w-full h-12 rounded-2xl bg-[var(--ghisa-accent)] text-[var(--ghisa-on-accent)] font-semibold text-sm"
           >
             Salva Piatto
           </button>

@@ -1,23 +1,30 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
-  Check,
+  Activity,
+  Calendar,
   ChevronRight,
   Cloud,
   CloudOff,
   HardDrive,
-  Moon,
   Play,
   Plus,
   RefreshCw,
-  Sun,
+  Trophy,
+  UtensilsCrossed,
 } from "lucide-react";
-import { DAY_ORDER, getTodayDayKey } from "@/data/chef-recipes";
 import { calculateSessionSetsCount, getTodayIso } from "@/lib/rpe";
 import { useAppStore } from "@/lib/store";
+import {
+  findLatestRecord,
+  formatDateShortIt,
+  formatSessionElapsed,
+  formatWeightWithUnit,
+  splitExerciseTitle,
+} from "@/lib/format";
 import { BottomSheet } from "@/components/BottomSheet";
-import { MacroRings } from "@/components/MacroRings";
+import { GhisaButton } from "@/components/ghisa/Primitives";
 import type { TabKey } from "@/components/AppShell";
 
 const QUICK_MEAL_PRESETS = [
@@ -26,6 +33,15 @@ const QUICK_MEAL_PRESETS = [
   { label: "Pre / Post Allenamento", sub: "35P · 55C · 5G", protein: 35, carbs: 55, fat: 5 },
   { label: "Extra Grassi (Olio / Noci)", sub: "0P · 0C · 15G", protein: 0, carbs: 0, fat: 15 },
 ];
+
+const WEEKDAY_HEADERS = ["L", "M", "M", "G", "V", "S", "D"];
+
+function toLocalDateIso(dt: Date): string {
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, "0");
+  const d = String(dt.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
 
 export function OggiView({
   onNavigateTab,
@@ -36,15 +52,13 @@ export function OggiView({
 }) {
   const {
     state,
-    resolvedTheme,
-    allRecipes,
     syncStatus,
-    setTheme,
+    setUnit,
     getMacroDay,
-    setDayMacroProfile,
     addMacroEntry,
   } = useAppStore();
 
+  const unit = state.unit;
   const [showMealSheet, setShowMealSheet] = useState(false);
   const [mLabel, setMLabel] = useState("");
   const [mP, setMP] = useState("");
@@ -52,10 +66,6 @@ export function OggiView({
   const [mF, setMF] = useState("");
 
   const todayIso = getTodayIso();
-  const todayDayKey = getTodayDayKey();
-  const dayLabel =
-    DAY_ORDER.find((d) => d.key === todayDayKey)?.label || "Oggi";
-
   const hour = new Date().getHours();
   const greeting =
     hour < 13 ? "Buongiorno" : hour < 18 ? "Buon pomeriggio" : "Buonasera";
@@ -65,10 +75,14 @@ export function OggiView({
     state.microcycles.find((m) => m.id === state.activeMicrocycleId) ||
     state.microcycles[0];
 
-  const completedInMc = new Set(
-    state.workoutLogs
-      .filter((w) => w.microcycleId === activeMc?.id)
-      .map((w) => w.sessionId)
+  const completedInMc = useMemo(
+    () =>
+      new Set(
+        state.workoutLogs
+          .filter((w) => w.microcycleId === activeMc?.id)
+          .map((w) => w.sessionId)
+      ),
+    [state.workoutLogs, activeMc?.id]
   );
 
   const nextSession =
@@ -82,6 +96,83 @@ export function OggiView({
       )
     : [];
 
+  const latestRecord = useMemo(
+    () => findLatestRecord(state.workoutLogs),
+    [state.workoutLogs]
+  );
+
+  // Build 4-week (28-day, Mon..Sun) consistency calendar ending on Sunday of the current week
+  const consistency = useMemo(() => {
+    const workoutDateSet = new Set(
+      state.workoutLogs.map((w) => toLocalDateIso(new Date(w.completedAt)))
+    );
+
+    const today = new Date();
+    today.setHours(12, 0, 0, 0);
+    // JS getDay(): Sun=0, Mon=1..Sat=6 -> Mon=0..Sun=6
+    const dowMon = (today.getDay() + 6) % 7;
+    const endSunday = new Date(today);
+    endSunday.setDate(today.getDate() + (6 - dowMon));
+
+    const startMonday = new Date(endSunday);
+    startMonday.setDate(endSunday.getDate() - 27);
+
+    const days: Array<{
+      iso: string;
+      dayNum: number;
+      trained: boolean;
+      isToday: boolean;
+      isFuture: boolean;
+    }> = [];
+
+    let trainedCount = 0;
+    for (let i = 0; i < 28; i++) {
+      const d = new Date(startMonday);
+      d.setDate(startMonday.getDate() + i);
+      const iso = toLocalDateIso(d);
+      const trained = workoutDateSet.has(iso);
+      if (trained) trainedCount += 1;
+      days.push({
+        iso,
+        dayNum: d.getDate(),
+        trained,
+        isToday: iso === todayIso,
+        isFuture: d.getTime() > today.getTime(),
+      });
+    }
+
+    // Active weeks streak (consecutive weeks with >= 1 workout counting back from current week)
+    let activeWeeks = 0;
+    for (let w = 3; w >= 0; w--) {
+      const slice = days.slice(w * 7, w * 7 + 7);
+      if (slice.some((d) => d.trained)) {
+        activeWeeks += 1;
+      } else if (w < 3) {
+        break;
+      }
+    }
+
+    return { days, trainedCount, activeWeeks };
+  }, [state.workoutLogs, todayIso]);
+
+  // Draft stats if interrupted session exists
+  const draftStats = useMemo(() => {
+    const d = state.activeDraft;
+    if (!d) return null;
+    const total = d.exercises.reduce((a, e) => a + e.sets.length, 0);
+    const done = d.exercises.reduce(
+      (a, e) => a + e.sets.filter((s) => s.completed).length,
+      0
+    );
+    return {
+      title: d.sessionTitle,
+      done,
+      total,
+      elapsed: formatSessionElapsed(d.startedAt),
+    };
+  }, [state.activeDraft]);
+
+  // Compact Macro summary (keeps existing Chef & Dieta connected cleanly)
   const macroDay = getMacroDay(todayIso);
   const target = state.macroProfiles[macroDay.profileId];
   const totals = macroDay.entries.reduce(
@@ -92,19 +183,6 @@ export function OggiView({
       kcal: acc.kcal + e.kcal,
     }),
     { protein: 0, carbs: 0, fat: 0, kcal: 0 }
-  );
-
-  const recipeMap = new Map(allRecipes.map((r) => [r.id, r]));
-  const todaySlot = state.chefPlan.days[todayDayKey];
-  const pranzoRecipe = todaySlot
-    ? recipeMap.get(todaySlot.pranzoRecipeId)
-    : undefined;
-  const cenaRecipe = todaySlot
-    ? recipeMap.get(todaySlot.cenaRecipeId)
-    : undefined;
-
-  const loggedRecipeIds = new Set(
-    macroDay.entries.map((e) => e.recipeId).filter(Boolean)
   );
 
   const formattedDate = new Date().toLocaleDateString("it-IT", {
@@ -137,216 +215,304 @@ export function OggiView({
   return (
     <div className="space-y-5">
       {/* Header */}
-      <header className="flex items-end justify-between gap-3 pt-1">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-tertiary)] capitalize">
-            {formattedDate}
+      <header className="flex items-end justify-between gap-2 pt-1">
+        <div className="min-w-0">
+          <p className="text-[14px] font-semibold uppercase tracking-wider text-[var(--ghisa-text-muted)]">
+            {greeting} · <span className="capitalize">{formattedDate}</span>
           </p>
-          <h1 className="text-[28px] font-bold tracking-tight leading-tight mt-0.5">
-            {greeting}, {firstName}
+          <h1 className="font-display text-[44px] uppercase leading-[0.94] mt-1 truncate">
+            {firstName}
           </h1>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 pb-0.5">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => onNavigateTab("progressi")}
-            title="Stato sincronizzazione"
-            className="w-9 h-9 rounded-full card-surface flex items-center justify-center active:scale-95 transition"
+            onClick={() => setUnit(unit === "kg" ? "lb" : "kg")}
+            aria-label={`Unità peso attuale ${unit}. Tocca per passare a ${
+              unit === "kg" ? "libbre" : "chilogrammi"
+            }`}
+            className="ghisa-pressable min-h-[48px] px-3.5 rounded-full bg-[var(--ghisa-surface)] border border-[var(--ghisa-border-strong)] font-display text-[18px] uppercase text-[var(--ghisa-accent)]"
           >
-            <SyncDotIcon status={syncStatus} />
+            {unit}
           </button>
           <button
             type="button"
-            onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
-            aria-label="Cambia tema"
-            className="w-9 h-9 rounded-full card-surface flex items-center justify-center active:scale-95 transition"
+            onClick={() => onNavigateTab("progressi")}
+            aria-label="Stato sincronizzazione e impostazioni"
+            className="ghisa-pressable w-12 h-12 rounded-full bg-[var(--ghisa-surface)] border border-[var(--ghisa-border-strong)] flex items-center justify-center"
           >
-            {resolvedTheme === "dark" ? (
-              <Sun className="w-[18px] h-[18px] text-[#FF9F0A]" />
-            ) : (
-              <Moon className="w-[18px] h-[18px] text-[var(--text-secondary)]" />
-            )}
+            <SyncDotIcon status={syncStatus} />
           </button>
         </div>
       </header>
 
-      {/* Card 1: Next Workout */}
-      {activeMc && nextSession && (
-        <section className="card-surface p-5 space-y-4">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold text-[var(--accent-primary)]">
+      {/* Interrupted Session Resume Banner */}
+      {draftStats && (
+        <section
+          aria-label="Ripresa sessione interrotta"
+          className="rounded-[28px] bg-[var(--ghisa-surface)] border-2 border-[var(--ghisa-accent)] p-5 space-y-4"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 text-[14px] font-bold uppercase tracking-wider text-[var(--ghisa-accent)]">
+              <Activity className="w-4 h-4" aria-hidden="true" />
+              Sessione interrotta
+            </span>
+            <span className="text-[14px] font-semibold text-[var(--ghisa-text-muted)] tabular-nums">
+              {draftStats.done}/{draftStats.total} serie · {draftStats.elapsed}
+            </span>
+          </div>
+
+          <h2 className="font-display text-[36px] uppercase leading-none text-[var(--ghisa-text)]">
+            {draftStats.title}
+          </h2>
+
+          <GhisaButton
+            variant="primary"
+            size="rest"
+            fullWidth
+            onClick={() => onNavigateTab("palestra")}
+          >
+            <Play className="w-6 h-6 fill-current" aria-hidden="true" />
+            Riprendi
+          </GhisaButton>
+        </section>
+      )}
+
+      {/* Hero Card: Scheda del Giorno + "Inizia allenamento" */}
+      {activeMc && nextSession && !draftStats && (
+        <section
+          aria-label="Allenamento del giorno"
+          className="ghisa-panel p-5 space-y-4"
+        >
+          <div className="flex items-center justify-between gap-2 text-[14px]">
+            <span className="font-bold uppercase tracking-wider text-[var(--ghisa-accent)]">
               {activeMc.label}
             </span>
-            <span className="text-[var(--text-tertiary)] font-medium tabular-nums">
+            <span className="text-[var(--ghisa-text-muted)] font-semibold tabular-nums">
               {completedInMc.size} di {activeMc.sessions.length} completate
             </span>
           </div>
 
-          <div className="space-y-1">
-            <h2 className="text-[21px] font-bold tracking-tight leading-snug">
-              {state.activeDraft
-                ? `${state.activeDraft.sessionTitle} in corso`
-                : nextSession.title}
+          <div className="space-y-1.5">
+            <h2 className="font-display text-[44px] uppercase leading-[0.94] text-[var(--ghisa-text)]">
+              {nextSession.title}
             </h2>
-            <p className="text-[13px] text-[var(--text-secondary)]">
-              {nextMuscles.join(" · ")} · {calculateSessionSetsCount(nextSession)}{" "}
-              serie
+            <p className="text-[15px] text-[var(--ghisa-text-muted)]">
+              {nextMuscles.join(" · ")} ·{" "}
+              <span className="text-[var(--ghisa-text)] font-semibold tabular-nums">
+                {calculateSessionSetsCount(nextSession)} serie
+              </span>
             </p>
           </div>
 
-          {/* Slim weekly progress bar */}
-          <div className="h-1.5 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden">
-            <div
-              className="h-full rounded-full bg-[#34C759] transition-all duration-500"
-              style={{
-                width: `${(completedInMc.size / activeMc.sessions.length) * 100}%`,
-              }}
-            />
+          {/* Flat segmented weekly progress bar */}
+          <div
+            className="grid gap-1.5"
+            style={{
+              gridTemplateColumns: `repeat(${Math.max(
+                1,
+                activeMc.sessions.length
+              )}, minmax(0, 1fr))`,
+            }}
+            aria-label={`Avanzamento settimana: ${completedInMc.size} su ${activeMc.sessions.length}`}
+          >
+            {activeMc.sessions.map((s) => (
+              <div
+                key={s.id}
+                className={`h-2 rounded-full ${
+                  completedInMc.has(s.id)
+                    ? "bg-[var(--ghisa-accent)]"
+                    : "bg-[var(--ghisa-border-strong)]"
+                }`}
+              />
+            ))}
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (state.activeDraft) {
-                onNavigateTab("palestra");
-              } else {
-                onStartNextWorkout(activeMc.id, nextSession.id);
-              }
-            }}
-            className="w-full h-12 rounded-2xl bg-[var(--accent-primary)] text-white font-semibold text-[15px] flex items-center justify-center gap-2 active:scale-[0.98] transition"
+          <GhisaButton
+            variant="primary"
+            size="rest"
+            fullWidth
+            onClick={() => onStartNextWorkout(activeMc.id, nextSession.id)}
           >
-            <Play className="w-4 h-4 fill-current" />
-            {state.activeDraft ? "Riprendi Allenamento" : "Inizia Allenamento"}
-          </button>
+            <Play className="w-6 h-6 fill-current" aria-hidden="true" />
+            Inizia allenamento
+          </GhisaButton>
         </section>
       )}
 
-      {/* Card 2: Macro Rings */}
-      <section className="card-surface p-5 space-y-4">
+      {/* Ultimo Record (PR) */}
+      <section aria-label="Ultimo record personale" className="ghisa-card p-5 space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-[17px] font-bold tracking-tight">Macro di Oggi</h2>
-          <div className="inline-flex rounded-full p-0.5 bg-[var(--bg-subtle)]">
-            {(["weekday", "weekend"] as const).map((pid) => {
-              const active = macroDay.profileId === pid;
-              return (
-                <button
-                  key={pid}
-                  type="button"
-                  onClick={() => setDayMacroProfile(todayIso, pid)}
-                  className={`px-3 py-1 rounded-full text-[11px] font-semibold transition ${
-                    active
-                      ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
-                      : "text-[var(--text-secondary)]"
-                  }`}
-                >
-                  {pid === "weekday" ? "Feriale" : "Weekend"}
-                </button>
-              );
-            })}
+          <div className="flex items-center gap-2">
+            <Trophy
+              className="w-5 h-5 text-[var(--ghisa-accent)]"
+              aria-hidden="true"
+            />
+            <h2 className="font-display text-[24px] uppercase leading-none">
+              Ultimo record
+            </h2>
           </div>
+          {latestRecord && (
+            <span className="text-[14px] text-[var(--ghisa-text-muted)]">
+              {formatDateShortIt(latestRecord.completedAt)}
+            </span>
+          )}
         </div>
 
-        <MacroRings
-          kcal={totals.kcal}
-          kcalTarget={target.kcal}
-          protein={totals.protein}
-          proteinTarget={target.protein}
-          carbs={totals.carbs}
-          carbsTarget={target.carbs}
-          fat={totals.fat}
-          fatTarget={target.fat}
-        />
-
-        <button
-          type="button"
-          onClick={() => setShowMealSheet(true)}
-          className="w-full h-11 rounded-2xl bg-[var(--bg-subtle)] text-[var(--text-primary)] font-semibold text-sm flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
-        >
-          <Plus className="w-4 h-4 text-[var(--accent-primary)]" />
-          Registra Pasto Rapido
-        </button>
+        {latestRecord ? (
+          <div className="flex items-center justify-between gap-3 pt-1">
+            <div className="min-w-0">
+              <div className="text-[16px] font-bold text-[var(--ghisa-text)] truncate">
+                {splitExerciseTitle(latestRecord.exerciseName).headline}
+              </div>
+              <div className="text-[15px] text-[var(--ghisa-text-muted)] tabular-nums mt-0.5">
+                {formatWeightWithUnit(latestRecord.weightKg, unit)} ×{" "}
+                {latestRecord.reps}
+                {latestRecord.prevBestE1rmKg !== null
+                  ? ` · prima ${formatWeightWithUnit(
+                      latestRecord.prevBestE1rmKg,
+                      unit
+                    )}`
+                  : ""}
+              </div>
+            </div>
+            <div className="shrink-0 px-3.5 py-2 rounded-[16px] bg-[var(--ghisa-accent)] text-[var(--ghisa-on-accent)] text-right">
+              <div className="text-[14px] font-bold uppercase leading-none opacity-80">
+                1RM
+              </div>
+              <div className="font-display text-[28px] leading-none mt-0.5">
+                {formatWeightWithUnit(latestRecord.e1rmKg, unit)}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-1">
+            <p className="text-[15px] text-[var(--ghisa-text-muted)]">
+              Nessun record registrato ancora.
+            </p>
+            <p className="text-[14px] text-[var(--ghisa-text-muted)]">
+              Completa la prima sessione: i nuovi record appariranno qui automaticamente.
+            </p>
+          </div>
+        )}
       </section>
 
-      {/* Card 3: A Tavola Oggi (per 5) */}
-      <section className="space-y-2.5">
-        <div className="flex items-center justify-between px-1">
-          <h2 className="text-[17px] font-bold tracking-tight">
-            A Tavola · {dayLabel} (×{state.athlete.householdSize})
-          </h2>
+      {/* Calendario Costanza (28 giorni) */}
+      <section aria-label="Calendario costanza" className="ghisa-card p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Calendar
+              className="w-5 h-5 text-[var(--ghisa-accent)] shrink-0"
+              aria-hidden="true"
+            />
+            <h2 className="font-display text-[24px] uppercase leading-none truncate">
+              Costanza
+            </h2>
+          </div>
+          <span className="font-display text-[22px] text-[var(--ghisa-accent)] tabular-nums whitespace-nowrap shrink-0">
+            {consistency.trainedCount} {consistency.trainedCount === 1 ? "giorno" : "giorni"} / 28
+          </span>
+        </div>
+
+        {/* Weekday header */}
+        <div className="grid grid-cols-7 gap-1.5 text-center text-[14px] font-semibold text-[var(--ghisa-text-muted)]">
+          {WEEKDAY_HEADERS.map((d, i) => (
+            <span key={i}>{d}</span>
+          ))}
+        </div>
+
+        {/* 28-day matrix */}
+        <div className="grid grid-cols-7 gap-1.5" role="grid" aria-label="Ultimi 28 giorni di allenamento">
+          {consistency.days.map((day) => (
+            <div
+              key={day.iso}
+              role="gridcell"
+              aria-label={`${day.iso}: ${
+                day.trained ? "allenamento completato" : "riposo"
+              }`}
+              className={`h-10 rounded-[12px] flex items-center justify-center font-display text-[17px] tabular-nums ${
+                day.trained
+                  ? "bg-[var(--ghisa-accent)] text-[var(--ghisa-on-accent)]"
+                  : day.isFuture
+                  ? "bg-[var(--ghisa-bg)] text-[var(--ghisa-border-strong)] border border-[var(--ghisa-border)]"
+                  : "bg-[var(--ghisa-border)] text-[var(--ghisa-text-muted)]"
+              } ${day.isToday ? "ring-2 ring-[var(--ghisa-text)]" : ""}`}
+            >
+              {day.dayNum}
+            </div>
+          ))}
+        </div>
+
+        <p className="text-[14px] text-[var(--ghisa-text-muted)]">
+          {consistency.trainedCount > 0
+            ? `${consistency.activeWeeks} ${
+                consistency.activeWeeks === 1
+                  ? "settimana attiva consecutiva"
+                  : "settimane attive consecutive"
+              } · Obiettivo ${state.athlete.weeklySessions} sessioni/sett.`
+            : "Inizia oggi la tua serie: ogni giorno completato si accende in lime."}
+        </p>
+      </section>
+
+      {/* Compact Chef & Macro strip (keeps existing diet module 1 tap away) */}
+      <section aria-label="Riepilogo nutrizione" className="ghisa-card p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <UtensilsCrossed
+              className="w-5 h-5 text-[var(--ghisa-text-muted)] shrink-0"
+              aria-hidden="true"
+            />
+            <span className="font-display text-[22px] uppercase leading-none truncate">
+              Macro di oggi
+            </span>
+          </div>
           <button
             type="button"
             onClick={() => onNavigateTab("dieta")}
-            className="text-xs font-semibold text-[var(--accent-primary)] flex items-center gap-0.5"
+            className="ghisa-pressable min-h-[48px] px-3 rounded-[16px] text-[14px] font-semibold text-[var(--ghisa-accent)] flex items-center gap-0.5 shrink-0"
           >
-            Chef <ChevronRight className="w-3.5 h-3.5" />
+            Chef <ChevronRight className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="ios-grouped">
-          {[
-            { slotLabel: "Pranzo", recipe: pranzoRecipe },
-            { slotLabel: "Cena", recipe: cenaRecipe },
-          ].map(({ slotLabel, recipe }) => {
-            if (!recipe) return null;
-            const logged = loggedRecipeIds.has(recipe.id);
-            return (
-              <div
-                key={slotLabel}
-                className="ios-row p-4 flex items-center justify-between gap-3"
-              >
-                <div
-                  className="min-w-0 flex-1 cursor-pointer"
-                  onClick={() => onNavigateTab("dieta")}
-                >
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-warm)]">
-                    {slotLabel} · {recipe.prepMinutes} min
-                  </div>
-                  <div className="text-[15px] font-semibold leading-snug mt-0.5 truncate">
-                    {recipe.title}
-                  </div>
-                  <div className="text-xs text-[var(--text-secondary)] mt-0.5 line-clamp-1">
-                    {recipe.gianmariaTweak}
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    addMacroEntry({
-                      label: `${slotLabel}: ${recipe.title}`,
-                      protein: recipe.gianmariaMacros.protein,
-                      carbs: recipe.gianmariaMacros.carbs,
-                      fat: recipe.gianmariaMacros.fat,
-                      kcal: recipe.gianmariaMacros.kcal,
-                      source: "chef",
-                      recipeId: recipe.id,
-                    })
-                  }
-                  aria-label={`Segna ${slotLabel} nei macro`}
-                  className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition active:scale-90 ${
-                    logged
-                      ? "bg-[#34C759]/15 text-[#34C759]"
-                      : "bg-[var(--bg-subtle)] text-[var(--accent-primary)]"
-                  }`}
-                >
-                  {logged ? (
-                    <Check className="w-5 h-5 stroke-[2.5]" />
-                  ) : (
-                    <Plus className="w-5 h-5" />
-                  )}
-                </button>
-              </div>
-            );
-          })}
+        <div className="grid grid-cols-2 gap-2.5 text-[14px] tabular-nums">
+          <div className="p-3 rounded-[16px] bg-[var(--ghisa-bg)] border border-[var(--ghisa-border)]">
+            <div className="text-[var(--ghisa-text-muted)]">Calorie</div>
+            <div className="font-display text-[26px] leading-tight text-[var(--ghisa-text)]">
+              {Math.round(totals.kcal)}{" "}
+              <span className="text-[16px] text-[var(--ghisa-text-muted)]">
+                / {Math.round(target.kcal)}
+              </span>
+            </div>
+          </div>
+          <div className="p-3 rounded-[16px] bg-[var(--ghisa-bg)] border border-[var(--ghisa-border)]">
+            <div className="text-[var(--ghisa-text-muted)]">Proteine</div>
+            <div className="font-display text-[26px] leading-tight text-[var(--ghisa-text)]">
+              {Math.round(totals.protein)}g{" "}
+              <span className="text-[16px] text-[var(--ghisa-text-muted)]">
+                / {Math.round(target.protein)}g
+              </span>
+            </div>
+          </div>
         </div>
+
+        <GhisaButton
+          variant="secondary"
+          size="md"
+          fullWidth
+          onClick={() => setShowMealSheet(true)}
+        >
+          <Plus className="w-5 h-5 text-[var(--ghisa-accent)]" aria-hidden="true" />
+          Registra pasto rapido
+        </GhisaButton>
       </section>
 
       {/* Quick Meal BottomSheet */}
       <BottomSheet
         open={showMealSheet}
-        title="Registra Pasto"
-        subtitle="1 tap sui preset oppure stima veloce"
+        title="Registra pasto"
+        subtitle="Preset veloci o inserimento manuale"
         onClose={() => setShowMealSheet(false)}
       >
         <div className="space-y-4">
@@ -366,29 +532,31 @@ export function OggiView({
                   });
                   setShowMealSheet(false);
                 }}
-                className="ios-row w-full px-4 py-3.5 flex items-center justify-between text-left active:bg-[var(--bg-elevated)] transition"
+                className="ios-row w-full min-h-[56px] px-4 py-3 flex items-center justify-between text-left active:bg-[var(--ghisa-surface-pressed)]"
               >
                 <div>
-                  <div className="text-sm font-semibold">{p.label}</div>
-                  <div className="text-xs text-[var(--text-tertiary)] tabular-nums">
+                  <div className="text-[15px] font-semibold text-[var(--ghisa-text)]">
+                    {p.label}
+                  </div>
+                  <div className="text-[14px] text-[var(--ghisa-text-muted)] tabular-nums">
                     {p.sub}
                   </div>
                 </div>
-                <Plus className="w-4 h-4 text-[var(--accent-primary)]" />
+                <Plus className="w-5 h-5 text-[var(--ghisa-accent)]" aria-hidden="true" />
               </button>
             ))}
           </div>
 
-          <form onSubmit={handleManualSubmit} className="space-y-2.5">
-            <div className="text-xs font-semibold text-[var(--text-secondary)]">
-              Inserimento manuale a stima
+          <form onSubmit={handleManualSubmit} className="space-y-3">
+            <div className="text-[14px] font-semibold text-[var(--ghisa-text-muted)]">
+              Inserimento manuale
             </div>
             <input
               type="text"
               placeholder="Nome pasto (es. Cena fuori)"
               value={mLabel}
               onChange={(e) => setMLabel(e.target.value)}
-              className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-elevated)] outline-none"
+              className="w-full min-h-[48px] px-4 rounded-[16px] bg-[var(--ghisa-bg)] border border-[var(--ghisa-border-strong)] text-[var(--ghisa-text)] outline-none"
             />
             <div className="grid grid-cols-3 gap-2">
               <input
@@ -397,7 +565,7 @@ export function OggiView({
                 placeholder="Pro (g)"
                 value={mP}
                 onChange={(e) => setMP(e.target.value)}
-                className="h-11 px-3 rounded-xl bg-[var(--bg-elevated)] text-center outline-none"
+                className="min-h-[48px] px-3 rounded-[16px] bg-[var(--ghisa-bg)] border border-[var(--ghisa-border-strong)] text-[var(--ghisa-text)] text-center outline-none"
               />
               <input
                 type="number"
@@ -405,7 +573,7 @@ export function OggiView({
                 placeholder="Carbo (g)"
                 value={mC}
                 onChange={(e) => setMC(e.target.value)}
-                className="h-11 px-3 rounded-xl bg-[var(--bg-elevated)] text-center outline-none"
+                className="min-h-[48px] px-3 rounded-[16px] bg-[var(--ghisa-bg)] border border-[var(--ghisa-border-strong)] text-[var(--ghisa-text)] text-center outline-none"
               />
               <input
                 type="number"
@@ -413,15 +581,12 @@ export function OggiView({
                 placeholder="Grassi (g)"
                 value={mF}
                 onChange={(e) => setMF(e.target.value)}
-                className="h-11 px-3 rounded-xl bg-[var(--bg-elevated)] text-center outline-none"
+                className="min-h-[48px] px-3 rounded-[16px] bg-[var(--ghisa-bg)] border border-[var(--ghisa-border-strong)] text-[var(--ghisa-text)] text-center outline-none"
               />
             </div>
-            <button
-              type="submit"
-              className="w-full h-12 rounded-2xl bg-[var(--accent-primary)] text-white font-semibold text-sm"
-            >
-              Aggiungi ai Macro
-            </button>
+            <GhisaButton type="submit" variant="primary" size="lg" fullWidth>
+              Aggiungi ai macro
+            </GhisaButton>
           </form>
         </div>
       </BottomSheet>
@@ -431,15 +596,18 @@ export function OggiView({
 
 function SyncDotIcon({ status }: { status: string }) {
   if (status === "synced") {
-    return <Cloud className="w-[18px] h-[18px] text-[#34C759]" />;
+    return <Cloud className="w-5 h-5 text-[var(--ghisa-accent)]" aria-hidden="true" />;
   }
   if (status === "syncing") {
     return (
-      <RefreshCw className="w-[17px] h-[17px] text-[var(--accent-primary)] animate-spin" />
+      <RefreshCw
+        className="w-5 h-5 text-[var(--ghisa-accent)] animate-spin"
+        aria-hidden="true"
+      />
     );
   }
   if (status === "offline") {
-    return <CloudOff className="w-[18px] h-[18px] text-[#FF9500]" />;
+    return <CloudOff className="w-5 h-5 text-[var(--ghisa-text-muted)]" aria-hidden="true" />;
   }
-  return <HardDrive className="w-[17px] h-[17px] text-[var(--text-secondary)]" />;
+  return <HardDrive className="w-5 h-5 text-[var(--ghisa-text-muted)]" aria-hidden="true" />;
 }

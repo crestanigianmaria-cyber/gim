@@ -1,66 +1,99 @@
 @import "tailwindcss";
 
+/* ============================================================================
+ * STILE "GHISA" — Centralized CSS Design Tokens
+ * Dark, flat, high contrast, zero gradients.
+ * ============================================================================ */
 :root,
+html[data-theme="dark"],
 html[data-theme="light"] {
-  --bg-canvas: #f5f5f7;
-  --bg-card: #ffffff;
-  --bg-elevated: #f7f7f9;
-  --bg-subtle: #ebebf0;
-  --bg-glass: rgba(255, 255, 255, 0.86);
-  --text-primary: #111113;
-  --text-secondary: #636366;
-  --text-tertiary: #8e8e93;
-  --border-subtle: rgba(60, 60, 67, 0.09);
-  --border-hairline: rgba(60, 60, 67, 0.12);
-  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.03), 0 8px 24px rgba(0, 0, 0, 0.035);
+  /* Core Ghisa palette */
+  --ghisa-bg: #0b0c0a;
+  --ghisa-surface: #1d1f1a;
+  --ghisa-surface-pressed: #262922;
+  --ghisa-border: #2a2c25;
+  --ghisa-border-strong: #3a3d33;
+  --ghisa-text: #f4f5f0;
+  --ghisa-text-muted: #a6a99e;
+  --ghisa-accent: #c8f532;
+  --ghisa-on-accent: #101300;
+  --ghisa-wave-fill: #3d4f0c;
+  --ghisa-danger: #ff5252;
+  --ghisa-on-danger: #120404;
 
-  --accent-primary: #007aff;
-  --accent-success: #34c759;
-  --accent-indigo: #5e5ce6;
-  --accent-warm: #ff9500;
-  --ring-kcal: #fa114f;
-  --ring-protein: #34c759;
-  --ring-carbs: #007aff;
-  --ring-fat: #ff9f0a;
-}
+  /* Radii tokens */
+  --radius-sm: 16px;
+  --radius-card: 24px;
+  --radius-panel: 28px;
+  --radius-cta: 32px;
+  --radius-pill: 9999px;
 
-html[data-theme="dark"] {
-  --bg-canvas: #000000;
-  --bg-card: #1c1c1e;
-  --bg-elevated: #262629;
-  --bg-subtle: #2c2c2e;
-  --bg-glass: rgba(22, 22, 24, 0.86);
-  --text-primary: #ffffff;
-  --text-secondary: #a1a1a6;
-  --text-tertiary: #6e6e73;
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-hairline: rgba(255, 255, 255, 0.12);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.45);
+  /* Spacing tokens */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
 
-  --accent-primary: #0a84ff;
-  --accent-success: #30d158;
-  --accent-indigo: #5e5ce6;
-  --accent-warm: #ff9f0a;
-  --ring-kcal: #ff375f;
-  --ring-protein: #30d158;
-  --ring-carbs: #0a84ff;
-  --ring-fat: #ff9f0a;
+  /* Typography size tokens */
+  --size-timer: clamp(120px, 40vw, 156px);
+  --size-metric: 112px;
+  --size-exercise-title: clamp(40px, 13.33vw, 52px);
+  --size-section-title: 32px;
+  --size-min: 14px;
+
+  /* Motion duration & easing tokens */
+  --dur-press: 120ms;
+  --dur-number: 180ms;
+  --dur-bar-fill: 250ms;
+  --dur-wave-enter: 400ms;
+  --dur-wave-loop: 4000ms;
+  --dur-pr-pop: 600ms;
+  --dur-chart-bar: 420ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-elastic: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* Legacy semantic aliases (keeps DietaChefView & shared modules 100% Ghisa) */
+  --bg-canvas: var(--ghisa-bg);
+  --bg-card: var(--ghisa-surface);
+  --bg-elevated: #141612;
+  --bg-subtle: var(--ghisa-border);
+  --bg-glass: var(--ghisa-bg);
+  --text-primary: var(--ghisa-text);
+  --text-secondary: var(--ghisa-text-muted);
+  --text-tertiary: var(--ghisa-text-muted);
+  --border-subtle: var(--ghisa-border);
+  --border-hairline: var(--ghisa-border-strong);
+  --shadow-card: none;
+  --accent-primary: var(--ghisa-accent);
+  --accent-success: var(--ghisa-accent);
+  --accent-indigo: var(--ghisa-accent);
+  --accent-warm: #e8c547;
+  --ring-kcal: var(--ghisa-accent);
+  --ring-protein: #f4f5f0;
+  --ring-carbs: #a6a99e;
+  --ring-fat: #7e8a55;
 }
 
 * {
   -webkit-tap-highlight-color: transparent;
+  box-sizing: border-box;
 }
 
 html,
 body {
-  background-color: var(--bg-canvas);
-  color: var(--text-primary);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",
-    "Inter", system-ui, sans-serif;
+  background-color: var(--ghisa-bg);
+  color: var(--ghisa-text);
+  font-family: var(--font-body), "Barlow", system-ui, -apple-system, sans-serif;
+  font-size: 16px;
+  line-height: 1.4;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overscroll-behavior-y: contain;
   min-height: 100%;
+  overflow-x: hidden;
 }
 
 /* Prevent iOS Safari auto-zoom on form fields */
@@ -70,47 +103,85 @@ textarea {
   font-size: 16px;
 }
 
+/* Keyboard / screen-reader focus indicator (AA compliant) */
+:focus-visible {
+  outline: 2px solid var(--ghisa-accent);
+  outline-offset: 2px;
+}
+
+/* Display typography helper — Barlow Condensed 800 + tabular figures */
+.font-display {
+  font-family: var(--font-display), "Barlow Condensed", sans-serif;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
+/* Flat Ghisa Surfaces — zero gradients, zero drop-shadow fluff */
+.ghisa-card,
 .card-surface {
-  background-color: var(--bg-card);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-card);
-  border-radius: 24px;
+  background-color: var(--ghisa-surface);
+  border: 1px solid var(--ghisa-border);
+  border-radius: var(--radius-card);
+  box-shadow: none;
+}
+
+.ghisa-panel {
+  background-color: var(--ghisa-surface);
+  border: 1px solid var(--ghisa-border);
+  border-radius: var(--radius-panel);
+  box-shadow: none;
 }
 
 .card-elevated {
   background-color: var(--bg-elevated);
-  border-radius: 16px;
+  border: 1px solid var(--ghisa-border);
+  border-radius: var(--radius-sm);
 }
 
 .ios-grouped {
-  background-color: var(--bg-card);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-card);
-  border-radius: 20px;
+  background-color: var(--ghisa-surface);
+  border: 1px solid var(--ghisa-border);
+  border-radius: var(--radius-card);
   overflow: hidden;
 }
 
 .ios-row + .ios-row {
-  border-top: 1px solid var(--border-hairline);
+  border-top: 1px solid var(--ghisa-border);
 }
 
+.ghisa-bar,
 .glass-bar {
-  background-color: var(--bg-glass);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  border-top: 1px solid var(--border-subtle);
+  background-color: var(--ghisa-bg);
+  border-top: 1px solid var(--ghisa-border);
 }
 
+/* Press micro-interaction: scale 0.95 in 120ms (GPU transform only) */
+.ghisa-pressable {
+  transition: transform var(--dur-press) var(--ease-out),
+    background-color var(--dur-press) var(--ease-out),
+    border-color var(--dur-press) var(--ease-out);
+  will-change: transform;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ghisa-pressable:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+/* Safe area helpers */
 .pt-safe {
   padding-top: max(16px, env(safe-area-inset-top));
 }
 
 .pb-safe {
-  padding-bottom: max(14px, env(safe-area-inset-bottom));
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -119,4 +190,142 @@ textarea {
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+/* ============================================================================
+ * ANIMATIONS (GPU transform & opacity only, 60fps, never blocking touches)
+ * ============================================================================ */
+
+@keyframes ghisa-slide-up {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ghisa-slide-down {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-num-up {
+  animation: ghisa-slide-up var(--dur-number) var(--ease-out) both;
+}
+
+.animate-num-down {
+  animation: ghisa-slide-down var(--dur-number) var(--ease-out) both;
+}
+
+@keyframes ghisa-wave-scroll {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.animate-wave-scroll {
+  animation: ghisa-wave-scroll var(--dur-wave-loop) linear infinite;
+  will-change: transform;
+}
+
+@keyframes ghisa-wave-rise {
+  0% {
+    transform: translate3d(0, 100%, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-wave-rise {
+  animation: ghisa-wave-rise var(--dur-wave-enter) var(--ease-out) both;
+  will-change: transform;
+}
+
+@keyframes ghisa-pr-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.84) translate3d(0, 12px, 0);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.04) translate3d(0, -2px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+.animate-pr-pop {
+  animation: ghisa-pr-pop var(--dur-pr-pop) var(--ease-elastic) both;
+}
+
+@keyframes ghisa-timer-pulse {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(1.08);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.animate-timer-pulse {
+  animation: ghisa-timer-pulse 360ms var(--ease-out) both;
+}
+
+@keyframes ghisa-bar-grow-y {
+  0% {
+    transform: scaleY(0);
+    opacity: 0.4;
+  }
+  100% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.animate-chart-bar {
+  transform-origin: bottom center;
+  animation: ghisa-bar-grow-y var(--dur-chart-bar) var(--ease-out) both;
+}
+
+.animate-set-bar {
+  transform-origin: left center;
+  transition: transform var(--dur-bar-fill) var(--ease-out);
+}
+
+/* Reduced motion: stop wave loop, remove bounce/slide, keep clear instant states */
+@media (prefers-reduced-motion: reduce) {
+  .ghisa-pressable,
+  .animate-set-bar {
+    transition-duration: 0.01ms !important;
+  }
+  .ghisa-pressable:active:not(:disabled) {
+    transform: none !important;
+  }
+  .animate-num-up,
+  .animate-num-down,
+  .animate-wave-scroll,
+  .animate-wave-rise,
+  .animate-pr-pop,
+  .animate-timer-pulse,
+  .animate-chart-bar {
+    animation: none !important;
+  }
 }

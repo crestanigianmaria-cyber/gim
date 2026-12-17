@@ -1,26 +1,77 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftRight,
-  Check,
   ChevronLeft,
-  ChevronRight,
+  Clock,
   ExternalLink,
-  Info,
+  Flame,
+  ListChecks,
   Minus,
+  MoreVertical,
   Plus,
+  RotateCcw,
+  SkipForward,
+  StickyNote,
   Trash2,
   Trophy,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { parseRestSeconds } from "@/lib/rpe";
 import { useAppStore } from "@/lib/store";
+import {
+  formatItalianNumber,
+  formatRestDurationLabel,
+  formatSessionElapsed,
+  formatWeightValue,
+  formatWeightWithUnit,
+  fromDisplayWeight,
+  splitExerciseTitle,
+  toDisplayStep,
+  toDisplayWeight,
+} from "@/lib/format";
+import {
+  cancelBackgroundRestNotification,
+  ensureNotificationPermission,
+  scheduleBackgroundRestNotification,
+  unlockAudioContext,
+  useWakeLock,
+  vibrateShort,
+} from "@/lib/feedback";
+import {
+  DEFAULT_REST_SECONDS,
+  DEFAULT_WEIGHT_STEP_KG,
+  GHISA_MOTION,
+} from "@/lib/tokens";
 import { BottomSheet } from "@/components/BottomSheet";
 import { ExerciseLibraryModal } from "@/components/ExerciseLibraryModal";
-import { RestTimerBar } from "@/components/RestTimerBar";
-import type { ProgramExercise, WorkoutLog } from "@/types/app";
+import { WaveRestTimer } from "@/components/WaveRestTimer";
+import { NumericKeypadSheet } from "@/components/ghisa/NumericKeypadSheet";
+import {
+  AnimatedHeroNumber,
+  GhisaButton,
+  GhisaRoundStepperButton,
+} from "@/components/ghisa/Primitives";
+import type { ActiveWorkoutDraft, ProgramExercise, WorkoutLog } from "@/types/app";
 
-const RPE_OPTIONS = [7, 7.5, 8, 8.5, 9, 9.5, 10];
+const RPE_OPTIONS = [6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10];
+const STEP_OPTIONS_KG = [0.5, 1, 1.25, 2.5, 5, 10];
+const REST_PRESET_SECONDS = [45, 60, 90, 120, 150, 180];
+
+type UndoPayload = {
+  snapshot: ActiveWorkoutDraft;
+  expiresAt: number;
+  summary: string;
+};
+
+type PrToast = {
+  exerciseName: string;
+  e1rmKg: number;
+  weightKg: number;
+  reps: number;
+};
 
 export function WorkoutPlayer({ onMinimize }: { onMinimize: () => void }) {
   const {
@@ -30,54 +81,91 @@ export function WorkoutPlayer({ onMinimize }: { onMinimize: () => void }) {
     removeDraftSet,
     updateDraftExerciseNote,
     swapDraftExercise,
+    setDraftRestTimer,
+    setDraftActiveIndex,
+    toggleSkipDraftExercise,
+    restoreDraftSnapshot,
+    updateExerciseDefaults,
+    setSoundEnabled,
     cancelDraft,
     completeWorkout,
   } = useAppStore();
 
   const draft = state.activeDraft;
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [elapsedMin, setElapsedMin] = useState(0);
-  const [showInfoSheet, setShowInfoSheet] = useState(false);
+  const unit = state.unit;
+
+  // Keep screen awake during active workout
+  useWakeLock(Boolean(draft));
+
+  const activeIndex = draft?.activeExerciseIndex ?? 0;
+  const [selectedSetNumber, setSelectedSetNumber] = useState<number | null>(null);
+  const [elapsedLabel, setElapsedLabel] = useState("00:00");
+
+  // Secondary menu & modals
+  const [showMenuSheet, setShowMenuSheet] = useState(false);
   const [showSwapModal, setShowSwapModal] = useState(false);
   const [showFinishSheet, setShowFinishSheet] = useState(false);
-  const [rpeTargetSet, setRpeTargetSet] = useState<number | null>(null);
+  const [keypadTarget, setKeypadTarget] = useState<"weight" | "reps" | null>(null);
 
+  // Finish metadata
   const [difficulty, setDifficulty] = useState(3);
   const [outcome, setOutcome] = useState<WorkoutLog["outcome"]>("In linea");
   const [sessionNotes, setSessionNotes] = useState("");
 
-  // Wall-clock rest timer (accurate even if iPhone screen locks)
-  const [timerEndsAt, setTimerEndsAt] = useState<number | null>(null);
-  const [timerTotalSec, setTimerTotalSec] = useState(120);
+  // 5-second Undo state after tapping "SERIE FATTA"
+  const [undoPayload, setUndoPayload] = useState<UndoPayload | null>(null);
+  const [undoSecondsLeft, setUndoSecondsLeft] = useState(0);
 
-  const startTimer = useCallback((seconds: number) => {
-    setTimerTotalSec(seconds);
-    setTimerEndsAt(Date.now() + seconds * 1000);
+  // Live PR celebration card (600ms elastic pop)
+  const [livePr, setLivePr] = useState<PrToast | null>(null);
+
+  // Pending bar-fill -> wave launch timeout ref (never blocks touches!)
+  const restLaunchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Clean up any pending launch timer on unmount
+  useEffect(() => {
+    return () => {
+      if (restLaunchTimeoutRef.current) clearTimeout(restLaunchTimeoutRef.current);
+    };
   }, []);
 
-  const stopTimer = useCallback(() => {
-    setTimerEndsAt(null);
-  }, []);
-
-  const adjustTimer = useCallback((delta: number) => {
-    setTimerEndsAt((prev) => {
-      if (!prev) return null;
-      const next = prev + delta * 1000;
-      if (next <= Date.now()) return null;
-      return next;
-    });
-  }, []);
-
+  // Session live elapsed clock
   useEffect(() => {
     if (!draft) return;
-    const updateElapsed = () => {
-      const start = Date.parse(draft.startedAt) || Date.now();
-      setElapsedMin(Math.max(0, Math.floor((Date.now() - start) / 60000)));
+    const updateClock = () => {
+      setElapsedLabel(formatSessionElapsed(draft.startedAt));
     };
-    updateElapsed();
-    const id = setInterval(updateElapsed, 15000);
+    updateClock();
+    const id = setInterval(updateClock, 1000);
     return () => clearInterval(id);
   }, [draft]);
+
+  // 5-second Undo countdown ticker
+  useEffect(() => {
+    if (!undoPayload) {
+      setUndoSecondsLeft(0);
+      return;
+    }
+    const tick = () => {
+      const remMs = undoPayload.expiresAt - Date.now();
+      if (remMs <= 0) {
+        setUndoPayload(null);
+        setUndoSecondsLeft(0);
+      } else {
+        setUndoSecondsLeft(Math.ceil(remMs / 1000));
+      }
+    };
+    tick();
+    const id = setInterval(tick, 200);
+    return () => clearInterval(id);
+  }, [undoPayload]);
+
+  // Auto-dismiss live PR toast after 3.8s
+  useEffect(() => {
+    if (!livePr) return;
+    const t = setTimeout(() => setLivePr(null), 3800);
+    return () => clearTimeout(t);
+  }, [livePr]);
 
   const programSession = useMemo(() => {
     if (!draft) return null;
@@ -98,224 +186,512 @@ export function WorkoutPlayer({ onMinimize }: { onMinimize: () => void }) {
     [state.exercises]
   );
 
-  const prevByExercise = useMemo(() => {
-    const last = new Map<string, { text: string; bestE1rm: number }>();
+  // Previous workout sets & historical best e1RM per exerciseId
+  const historyByExercise = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        lastSets: Array<{ weight: number; reps: number; rpe: number | null }>;
+        bestE1rm: number;
+      }
+    >();
     for (const w of state.workoutLogs) {
       for (const ex of w.exercises) {
-        const doneSets = ex.sets.filter((s) => s.completed);
-        if (doneSets.length === 0) continue;
-        const maxE1rm = Math.max(...doneSets.map((s) => s.e1rm || 0));
-        if (!last.has(ex.exerciseId)) {
-          const first = doneSets[0];
-          last.set(ex.exerciseId, {
-            text: `${first.weight} kg × ${first.reps}${
-              first.rpe ? ` @ ${first.rpe}` : ""
-            }`,
+        const done = ex.sets.filter((s) => s.completed && !s.isWarmup);
+        const fallbackDone = done.length > 0 ? done : ex.sets.filter((s) => s.completed);
+        if (fallbackDone.length === 0) continue;
+        const maxE1rm = Math.max(...fallbackDone.map((s) => s.e1rm || 0));
+        if (!map.has(ex.exerciseId)) {
+          map.set(ex.exerciseId, {
+            lastSets: fallbackDone.map((s) => ({
+              weight: s.weight,
+              reps: s.reps,
+              rpe: s.rpe,
+            })),
             bestE1rm: maxE1rm,
           });
         } else {
-          const cur = last.get(ex.exerciseId)!;
+          const cur = map.get(ex.exerciseId)!;
           if (maxE1rm > cur.bestE1rm) cur.bestE1rm = maxE1rm;
         }
       }
     }
-    return last;
+    return map;
   }, [state.workoutLogs]);
 
-  if (!draft) return null;
-
-  const enriched = draft.exercises.map((ex, idx) => {
-    const pe = programExById.get(ex.programExerciseId);
-    return {
-      ...ex,
-      index: idx,
-      jumpSetGroup:
-        pe?.jumpSetGroup || String.fromCharCode(65 + Math.floor(idx / 2)),
-      jumpSetOrder: (pe?.jumpSetOrder || ((idx % 2) + 1)) as 1 | 2,
-      repRange: pe?.repRange || "8-12",
-      rest: pe?.rest || "1,5-3 minuti",
-      videoUrl: pe?.videoUrl || libraryById.get(ex.exerciseId)?.videoUrl,
-      ptNotes: pe?.notes || libraryById.get(ex.exerciseId)?.notes,
-    };
-  });
+  const enriched = useMemo(() => {
+    if (!draft) return [];
+    const skippedSet = new Set(draft.skippedExerciseIds || []);
+    return draft.exercises.map((ex, idx) => {
+      const pe = programExById.get(ex.programExerciseId);
+      const lib = libraryById.get(ex.exerciseId);
+      const restSeconds =
+        pe?.restSeconds ??
+        lib?.defaultRestSeconds ??
+        (pe?.rest ? parseRestSeconds(pe.rest) : DEFAULT_REST_SECONDS);
+      const weightStepKg =
+        pe?.weightStepKg ?? lib?.weightStepKg ?? DEFAULT_WEIGHT_STEP_KG;
+      return {
+        ...ex,
+        index: idx,
+        isSkipped: skippedSet.has(ex.programExerciseId),
+        jumpSetGroup: pe?.jumpSetGroup || "",
+        jumpSetOrder: (pe?.jumpSetOrder || 1) as 1 | 2,
+        repRange: pe?.repRange || "8-12",
+        restSeconds,
+        weightStepKg,
+        videoUrl: pe?.videoUrl || lib?.videoUrl,
+        ptNotes: pe?.notes || lib?.notes,
+      };
+    });
+  }, [draft, programExById, libraryById]);
 
   const safeIdx = Math.min(activeIndex, Math.max(0, enriched.length - 1));
   const current = enriched[safeIdx];
-  const partner = enriched.find(
-    (e) =>
-      e.jumpSetGroup === current.jumpSetGroup &&
-      e.index !== current.index
-  );
 
-  const totalSets = enriched.reduce((a, e) => a + e.sets.length, 0);
-  const doneSets = enriched.reduce(
-    (a, e) => a + e.sets.filter((s) => s.completed).length,
-    0
-  );
-  const sessionProgressPct = totalSets > 0 ? (doneSets / totalSets) * 100 : 0;
-
-  const nextUncompletedSet = current.sets.find((s) => !s.completed);
-  const prevRecord = prevByExercise.get(current.exerciseId);
-  const currentBestE1rm = Math.max(
-    0,
-    ...current.sets.filter((s) => s.e1rm).map((s) => s.e1rm || 0)
-  );
-  const isNewPr = Boolean(
-    currentBestE1rm > 0 &&
-      prevRecord?.bestE1rm &&
-      currentBestE1rm > prevRecord.bestE1rm &&
-      current.sets.some((s) => s.completed)
-  );
-
-  const restDefaultSec = parseRestSeconds(current.rest);
-  const restLabelShort =
-    restDefaultSec === 180 ? "3:00" : restDefaultSec === 90 ? "1:30" : "2:00";
-
-  const handlePrimaryAction = () => {
-    if (nextUncompletedSet) {
-      updateDraftSet(current.programExerciseId, nextUncompletedSet.setNumber, {
-        completed: true,
-      });
-      startTimer(restDefaultSec);
-      return;
-    }
-
-    // Current exercise done -> jump to partner if partner still has uncompleted sets
-    if (partner && partner.sets.some((s) => !s.completed)) {
-      setActiveIndex(partner.index);
-      setRpeTargetSet(null);
-      return;
-    }
-
-    // Otherwise advance to next uncompleted exercise, or finish
-    const nextPending = enriched.find(
-      (e, idx) => idx > safeIdx && e.sets.some((s) => !s.completed)
+  // Jump-set partner if present in the protocol
+  const partner = useMemo(() => {
+    if (!current || !current.jumpSetGroup) return null;
+    return (
+      enriched.find(
+        (e) =>
+          e.jumpSetGroup === current.jumpSetGroup &&
+          e.index !== current.index &&
+          !e.isSkipped
+      ) || null
     );
-    if (nextPending) {
-      setActiveIndex(nextPending.index);
-      setRpeTargetSet(null);
-      return;
+  }, [current, enriched]);
+
+  // Reset manual set selection when switching exercise
+  useEffect(() => {
+    setSelectedSetNumber(null);
+  }, [safeIdx]);
+
+  // Helper: find next upcoming exercise/set after completing a set
+  const findNextTarget = useCallback(
+    (justCompletedSetNum?: number) => {
+      if (!current) return null;
+      const remainingInCurrent = current.sets.find(
+        (s) => !s.completed && s.setNumber !== justCompletedSetNum
+      );
+      if (remainingInCurrent) {
+        return {
+          exerciseIndex: current.index,
+          exerciseName: current.exerciseName,
+          setNumber: remainingInCurrent.setNumber,
+          weightKg: remainingInCurrent.weight,
+          reps: remainingInCurrent.reps,
+          sameExercise: true,
+        };
+      }
+      if (partner) {
+        const partnerSet = partner.sets.find((s) => !s.completed);
+        if (partnerSet) {
+          return {
+            exerciseIndex: partner.index,
+            exerciseName: partner.exerciseName,
+            setNumber: partnerSet.setNumber,
+            weightKg: partnerSet.weight,
+            reps: partnerSet.reps,
+            sameExercise: false,
+          };
+        }
+      }
+      const nextPending =
+        enriched.find(
+          (e) =>
+            e.index > safeIdx &&
+            !e.isSkipped &&
+            e.sets.some((s) => !s.completed)
+        ) ||
+        enriched.find(
+          (e) =>
+            e.index !== safeIdx &&
+            !e.isSkipped &&
+            e.sets.some((s) => !s.completed)
+        );
+      if (nextPending) {
+        const ns = nextPending.sets.find((s) => !s.completed)!;
+        return {
+          exerciseIndex: nextPending.index,
+          exerciseName: nextPending.exerciseName,
+          setNumber: ns.setNumber,
+          weightKg: ns.weight,
+          reps: ns.reps,
+          sameExercise: false,
+        };
+      }
+      return null;
+    },
+    [current, partner, enriched, safeIdx]
+  );
+
+  const handleUndo = useCallback(() => {
+    if (!undoPayload) return;
+    if (restLaunchTimeoutRef.current) {
+      clearTimeout(restLaunchTimeoutRef.current);
+      restLaunchTimeoutRef.current = null;
     }
-    if (safeIdx < enriched.length - 1) {
-      setActiveIndex(safeIdx + 1);
-      setRpeTargetSet(null);
-      return;
+    cancelBackgroundRestNotification();
+    restoreDraftSnapshot(undoPayload.snapshot);
+    setUndoPayload(null);
+    setLivePr(null);
+    vibrateShort();
+  }, [undoPayload, restoreDraftSnapshot]);
+
+  const handleStopRestTimer = useCallback(() => {
+    cancelBackgroundRestNotification();
+    setDraftRestTimer(null);
+    // Advance automatically if current exercise has no uncompleted sets left
+    const next = findNextTarget();
+    if (next && !next.sameExercise) {
+      setDraftActiveIndex(next.exerciseIndex);
     }
-    setShowFinishSheet(true);
+  }, [setDraftRestTimer, findNextTarget, setDraftActiveIndex]);
+
+  const handleAdjustRestTimer = useCallback(
+    (deltaSeconds: number) => {
+      if (!draft?.restTimerEndsAt) return;
+      const nextEndsAt = draft.restTimerEndsAt + deltaSeconds * 1000;
+      const nextTotal = Math.max(
+        draft.restTimerTotalSeconds || 90,
+        Math.ceil((nextEndsAt - Date.now()) / 1000)
+      );
+      if (nextEndsAt <= Date.now()) {
+        handleStopRestTimer();
+        return;
+      }
+      setDraftRestTimer(nextEndsAt, nextTotal);
+      const nextTarget = findNextTarget();
+      const nextSummary = nextTarget
+        ? `${formatWeightWithUnit(nextTarget.weightKg, unit)} × ${nextTarget.reps}`
+        : "";
+      scheduleBackgroundRestNotification(nextEndsAt, nextSummary);
+    },
+    [draft, setDraftRestTimer, handleStopRestTimer, findNextTarget, unit]
+  );
+
+  // If the rest timer expired while the app was closed/backgrounded, complete & advance cleanly
+  useEffect(() => {
+    if (draft?.restTimerEndsAt && draft.restTimerEndsAt <= Date.now()) {
+      handleStopRestTimer();
+    }
+  }, [draft?.restTimerEndsAt, handleStopRestTimer]);
+
+  if (!draft || !current) return null;
+
+  // Determine the active set being edited/completed
+  const nextUncompletedSet = current.sets.find((s) => !s.completed);
+  const activeSet =
+    (selectedSetNumber
+      ? current.sets.find((s) => s.setNumber === selectedSetNumber)
+      : null) ||
+    nextUncompletedSet ||
+    current.sets[current.sets.length - 1];
+
+  const allExerciseSetsDone = !nextUncompletedSet;
+  const anyWorkoutSetsPending = enriched.some(
+    (e) => !e.isSkipped && e.sets.some((s) => !s.completed)
+  );
+
+  // History comparison for active set
+  const hist = historyByExercise.get(current.exerciseId);
+  const prevSetForIndex =
+    hist?.lastSets[activeSet.setNumber - 1] ||
+    hist?.lastSets[hist.lastSets.length - 1] ||
+    null;
+
+  const displayWeight = toDisplayWeight(activeSet.weight, unit);
+  const displayStep = toDisplayStep(current.weightStepKg, unit);
+  const weightFormatted = formatWeightValue(activeSet.weight, unit);
+  const repsFormatted = String(activeSet.reps);
+
+  const { headline: titleHeadline, detail: titleDetail } = splitExerciseTitle(
+    current.exerciseName
+  );
+  // Hero 52px for punchy names, scales gracefully only for long PT names so thumb zone never scrolls
+  const titleSizeClass =
+    titleHeadline.length <= 20
+      ? "text-[46px] min-[390px]:text-[52px]"
+      : titleHeadline.length <= 32
+      ? "text-[38px] min-[390px]:text-[44px]"
+      : "text-[32px] min-[390px]:text-[36px]";
+
+  const handleStepWeight = (direction: -1 | 1) => {
+    const nextDisplay = Math.max(
+      0,
+      Math.round((displayWeight + direction * displayStep) * 100) / 100
+    );
+    const nextKg = fromDisplayWeight(nextDisplay, unit);
+    updateDraftSet(current.programExerciseId, activeSet.setNumber, {
+      weight: nextKg,
+    });
   };
 
-  let primaryBtnLabel = "Termina Sessione";
-  let primaryBtnColor = "bg-[#34C759]";
-  if (nextUncompletedSet) {
-    primaryBtnLabel = `Completa Serie ${nextUncompletedSet.setNumber} · ${restLabelShort}`;
-    primaryBtnColor = "bg-[var(--accent-primary)]";
-  } else if (partner && partner.sets.some((s) => !s.completed)) {
-    primaryBtnLabel = `Passa a ${partner.jumpSetGroup}${partner.jumpSetOrder} · ${partner.targetMuscle}`;
-    primaryBtnColor = "bg-[#5E5CE6]";
-  } else if (safeIdx < enriched.length - 1) {
-    primaryBtnLabel = "Prossimo Esercizio";
-    primaryBtnColor = "bg-[var(--accent-primary)]";
+  const handleStepReps = (direction: -1 | 1) => {
+    const nextReps = Math.max(0, activeSet.reps + direction);
+    updateDraftSet(current.programExerciseId, activeSet.setNumber, {
+      reps: nextReps,
+    });
+  };
+
+  const handleCompleteSet = () => {
+    unlockAudioContext();
+    vibrateShort();
+
+    if (allExerciseSetsDone && !selectedSetNumber) {
+      const nextTarget = findNextTarget();
+      if (nextTarget) {
+        setDraftActiveIndex(nextTarget.exerciseIndex);
+      } else {
+        setShowFinishSheet(true);
+      }
+      return;
+    }
+
+    // If user selected an already completed set to re-confirm, move to next pending
+    if (activeSet.completed) {
+      setSelectedSetNumber(null);
+      return;
+    }
+
+    // Snapshot for 5-second Undo
+    const snapshotCopy: ActiveWorkoutDraft = JSON.parse(JSON.stringify(draft));
+    setUndoPayload({
+      snapshot: snapshotCopy,
+      expiresAt: Date.now() + GHISA_MOTION.undoWindowMs,
+      summary: `Serie ${activeSet.setNumber} · ${formatWeightWithUnit(
+        activeSet.weight,
+        unit
+      )} × ${activeSet.reps}`,
+    });
+
+    // Save completed set immediately
+    updateDraftSet(current.programExerciseId, activeSet.setNumber, {
+      completed: true,
+    });
+    setSelectedSetNumber(null);
+
+    // Check if this working set sets a new PR vs historical best
+    const currentSetE1rm = activeSet.e1rm || 0;
+    const prevDraftBest = Math.max(
+      0,
+      ...current.sets
+        .filter(
+          (s) =>
+            s.completed &&
+            !s.isWarmup &&
+            s.setNumber !== activeSet.setNumber &&
+            s.e1rm
+        )
+        .map((s) => s.e1rm || 0)
+    );
+    const baselineBest = Math.max(hist?.bestE1rm || 0, prevDraftBest);
+    if (
+      !activeSet.isWarmup &&
+      currentSetE1rm > 0 &&
+      baselineBest > 0 &&
+      currentSetE1rm > baselineBest
+    ) {
+      setLivePr({
+        exerciseName: titleHeadline,
+        e1rmKg: currentSetE1rm,
+        weightKg: activeSet.weight,
+        reps: activeSet.reps,
+      });
+    }
+
+    // Compute what comes next so rest timer displays accurate "Prossima: ..."
+    const nextTarget = findNextTarget(activeSet.setNumber);
+
+    // Request notification permission cleanly inside user tap (non-blocking)
+    ensureNotificationPermission().catch(() => {});
+
+    // Wait 250ms for the set progress bar fill animation, then start rest timer
+    if (nextTarget) {
+      const restSec = current.restSeconds || DEFAULT_REST_SECONDS;
+      if (restLaunchTimeoutRef.current) {
+        clearTimeout(restLaunchTimeoutRef.current);
+      }
+      restLaunchTimeoutRef.current = setTimeout(() => {
+        restLaunchTimeoutRef.current = null;
+        const endsAt = Date.now() + restSec * 1000;
+        setDraftRestTimer(endsAt, restSec);
+        const nextText = nextTarget.sameExercise
+          ? `${formatWeightWithUnit(nextTarget.weightKg, unit)} × ${nextTarget.reps}`
+          : `${splitExerciseTitle(nextTarget.exerciseName).headline} · ${formatWeightWithUnit(
+              nextTarget.weightKg,
+              unit
+            )} × ${nextTarget.reps}`;
+        scheduleBackgroundRestNotification(endsAt, nextText);
+      }, GHISA_MOTION.barFillMs);
+    } else {
+      // Final set of the entire workout! Open finish sheet after bar fill
+      if (restLaunchTimeoutRef.current) {
+        clearTimeout(restLaunchTimeoutRef.current);
+      }
+      restLaunchTimeoutRef.current = setTimeout(() => {
+        restLaunchTimeoutRef.current = null;
+        setShowFinishSheet(true);
+      }, GHISA_MOTION.barFillMs + 250);
+    }
+  };
+
+  const restActive = Boolean(
+    draft.restTimerEndsAt && draft.restTimerEndsAt > Date.now()
+  );
+
+  const upcomingTarget = findNextTarget();
+  const nextRestLabel = upcomingTarget
+    ? upcomingTarget.sameExercise
+      ? `${formatWeightWithUnit(upcomingTarget.weightKg, unit)} × ${upcomingTarget.reps}`
+      : `${splitExerciseTitle(upcomingTarget.exerciseName).headline} · ${formatWeightWithUnit(
+          upcomingTarget.weightKg,
+          unit
+        )} × ${upcomingTarget.reps}`
+    : `${formatWeightWithUnit(activeSet.weight, unit)} × ${activeSet.reps}`;
+
+  const prBadgeText = livePr
+    ? `${formatWeightWithUnit(livePr.weightKg, unit)} × ${livePr.reps}`
+    : null;
+
+  // Primary CTA copy
+  let ctaLabel = "SERIE FATTA";
+  if (allExerciseSetsDone && !selectedSetNumber) {
+    ctaLabel = anyWorkoutSetsPending ? "PROSSIMO ESERCIZIO" : "TERMINA SESSIONE";
+  } else if (activeSet.completed) {
+    ctaLabel = "TORNA ALLA SERIE ATTIVA";
   }
 
   return (
-    <div className="min-h-[calc(100vh-36px)] flex flex-col justify-between pb-24">
-      <div className="space-y-4">
-        {/* Minimal Top Header */}
-        <header className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={onMinimize}
-              className="flex items-center gap-0.5 text-sm font-medium text-[var(--accent-primary)] -ml-1 py-1 pr-2"
+    <div className="min-h-[100dvh] flex flex-col justify-between bg-[var(--ghisa-bg)] text-[var(--ghisa-text)] px-4 pt-safe pb-safe relative">
+      {/* FLOATING NON-BLOCKING TOASTS ON ACTIVE SET (never shifts lower thumb controls) */}
+      {!restActive && (undoPayload || livePr) && (
+        <div className="fixed top-0 left-0 right-0 z-30 max-w-[430px] mx-auto px-4 pt-safe pointer-events-none space-y-2">
+          {undoPayload && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="pointer-events-auto flex items-center justify-between gap-3 px-4 py-2 rounded-[20px] bg-[var(--ghisa-surface)] border-2 border-[var(--ghisa-accent)]"
             >
-              <ChevronLeft className="w-5 h-5" />
-              Scheda
-            </button>
+              <span className="text-[14px] font-semibold text-[var(--ghisa-text)] truncate">
+                Registrata: {undoPayload.summary}
+              </span>
+              <button
+                type="button"
+                onClick={handleUndo}
+                className="ghisa-pressable min-h-[48px] px-3.5 rounded-[14px] bg-[var(--ghisa-accent)] text-[var(--ghisa-on-accent)] text-[14px] font-bold flex items-center gap-1.5 shrink-0 tabular-nums"
+              >
+                <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                Annulla ({undoSecondsLeft}s)
+              </button>
+            </div>
+          )}
 
-            <div className="text-center">
-              <div className="text-sm font-bold tracking-tight">
-                {draft.sessionTitle}
-              </div>
-              <div className="text-[11px] text-[var(--text-tertiary)] tabular-nums">
-                {elapsedMin} min · {doneSets}/{totalSets} serie
+          {livePr && (
+            <div
+              role="status"
+              aria-live="assertive"
+              className="pointer-events-auto animate-pr-pop px-4 py-3 rounded-[24px] bg-[var(--ghisa-accent)] text-[var(--ghisa-on-accent)] flex items-center gap-3"
+            >
+              <Trophy className="w-7 h-7 shrink-0" aria-hidden="true" />
+              <div className="min-w-0">
+                <div className="font-display text-[22px] uppercase leading-none">
+                  Nuovo record!
+                </div>
+                <div className="text-[14px] font-semibold truncate">
+                  {formatWeightWithUnit(livePr.weightKg, unit)} × {livePr.reps}{" "}
+                  · 1RM {formatWeightWithUnit(livePr.e1rmKg, unit)}
+                </div>
               </div>
             </div>
+          )}
+        </div>
+      )}
 
-            <button
-              type="button"
-              onClick={() => setShowFinishSheet(true)}
-              className="text-sm font-bold text-[#34C759] py-1 pl-2"
-            >
-              Fine
-            </button>
+      {/* SCHERMATA 2: FULL-SCREEN WAVE REST TIMER */}
+      {restActive && draft.restTimerEndsAt && (
+        <WaveRestTimer
+          endsAt={draft.restTimerEndsAt}
+          totalSeconds={draft.restTimerTotalSeconds || current.restSeconds || DEFAULT_REST_SECONDS}
+          nextLabel={nextRestLabel}
+          soundEnabled={state.soundEnabled}
+          onToggleSound={() => setSoundEnabled(!state.soundEnabled)}
+          onAdd30={() => handleAdjustRestTimer(30)}
+          onSkip={handleStopRestTimer}
+          onComplete={handleStopRestTimer}
+          undoSecondsLeft={undoSecondsLeft}
+          onUndo={undoPayload ? handleUndo : undefined}
+          prBadgeText={prBadgeText}
+        />
+      )}
+
+      {/* TOP SECTION: Session meta + Exercise title + Set progress bars */}
+      <div className="space-y-3">
+        {/* Top bar: Scheda, Esercizio X di Y, Durata, Menu */}
+        <header className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={onMinimize}
+            aria-label="Riduci allenamento e torna alla Home"
+            className="ghisa-pressable w-12 h-12 -ml-2 rounded-full flex items-center justify-center text-[var(--ghisa-text-muted)] active:bg-[var(--ghisa-surface)]"
+          >
+            <ChevronLeft className="w-7 h-7" aria-hidden="true" />
+          </button>
+
+          <div className="min-w-0 flex-1 text-center">
+            <div className="text-[14px] font-semibold text-[var(--ghisa-text)] truncate">
+              {draft.sessionTitle}
+            </div>
+            <div className="text-[14px] text-[var(--ghisa-text-muted)] tabular-nums">
+              Esercizio {safeIdx + 1} di {enriched.length} ·{" "}
+              <span className="text-[var(--ghisa-text)] font-semibold">
+                {elapsedLabel}
+              </span>
+            </div>
           </div>
 
-          {/* Segmented Exercise Progress Stepper */}
-          <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${enriched.length}, minmax(0, 1fr))` }}>
-            {enriched.map((ex) => {
-              const exDone = ex.sets.every((s) => s.completed);
-              const exPartial = ex.sets.some((s) => s.completed);
-              const isCur = ex.index === safeIdx;
-              return (
-                <button
-                  key={ex.programExerciseId}
-                  type="button"
-                  onClick={() => {
-                    setActiveIndex(ex.index);
-                    setRpeTargetSet(null);
-                  }}
-                  aria-label={`Vai a esercizio ${ex.index + 1}`}
-                  className="py-1.5 flex items-center"
-                >
-                  <span
-                    className={`block w-full h-1.5 rounded-full transition-all ${
-                      exDone
-                        ? "bg-[#34C759]"
-                        : isCur
-                        ? "bg-[var(--accent-primary)]"
-                        : exPartial
-                        ? "bg-[#5E5CE6]/60"
-                        : "bg-[var(--bg-subtle)]"
-                    }`}
-                  />
-                </button>
-              );
-            })}
-          </div>
+          <button
+            type="button"
+            onClick={() => setShowMenuSheet(true)}
+            aria-label="Menu opzioni esercizio e sessione"
+            className="ghisa-pressable w-12 h-12 -mr-2 rounded-full bg-[var(--ghisa-surface)] border border-[var(--ghisa-border)] flex items-center justify-center text-[var(--ghisa-text)]"
+          >
+            <MoreVertical className="w-6 h-6" aria-hidden="true" />
+          </button>
         </header>
 
-        {/* Jump Set 1 <-> 2 Switcher (only when paired) */}
+        {/* Optional compact Jump Set pair pill (only when paired in PT program) */}
         {partner && (
-          <div className="p-1 rounded-2xl bg-[var(--bg-subtle)] grid grid-cols-2 gap-1">
+          <div
+            role="tablist"
+            aria-label="Alterna esercizi Jump Set"
+            className="grid grid-cols-2 gap-1.5 p-1 rounded-[20px] bg-[var(--ghisa-surface)] border border-[var(--ghisa-border)]"
+          >
             {[current, partner]
               .sort((a, b) => a.jumpSetOrder - b.jumpSetOrder)
               .map((item) => {
-                const active = item.index === safeIdx;
-                const itemDone = item.sets.filter((s) => s.completed).length;
+                const isCur = item.index === safeIdx;
+                const doneCnt = item.sets.filter((s) => s.completed).length;
                 return (
                   <button
                     key={item.programExerciseId}
                     type="button"
-                    onClick={() => {
-                      setActiveIndex(item.index);
-                      setRpeTargetSet(null);
-                    }}
-                    className={`py-2 px-3 rounded-xl text-left transition flex items-center justify-between gap-2 ${
-                      active
-                        ? "bg-[var(--bg-card)] shadow-xs text-[var(--text-primary)]"
-                        : "text-[var(--text-secondary)]"
+                    role="tab"
+                    aria-selected={isCur}
+                    onClick={() => setDraftActiveIndex(item.index)}
+                    className={`ghisa-pressable min-h-[44px] px-3 rounded-[16px] flex items-center justify-between gap-2 text-left ${
+                      isCur
+                        ? "bg-[var(--ghisa-accent)] text-[var(--ghisa-on-accent)]"
+                        : "text-[var(--ghisa-text-muted)]"
                     }`}
                   >
-                    <div className="min-w-0">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#5E5CE6]">
-                        Jump Set {item.jumpSetGroup} · {item.jumpSetOrder}/2
-                      </div>
-                      <div className="text-xs font-semibold truncate">
-                        {item.targetMuscle}
-                      </div>
-                    </div>
-                    <span className="text-[11px] font-bold tabular-nums text-[var(--text-tertiary)] shrink-0">
-                      {itemDone}/{item.sets.length}
+                    <span className="text-[14px] font-bold truncate">
+                      {item.jumpSetGroup}
+                      {item.jumpSetOrder} · {item.targetMuscle}
+                    </span>
+                    <span className="font-display text-[18px] shrink-0">
+                      {doneCnt}/{item.sets.length}
                     </span>
                   </button>
                 );
@@ -323,326 +699,445 @@ export function WorkoutPlayer({ onMinimize }: { onMinimize: () => void }) {
           </div>
         )}
 
-        {/* Rest Timer */}
-        <RestTimerBar
-          endsAt={timerEndsAt}
-          totalSeconds={timerTotalSec}
-          onAdjustSeconds={adjustTimer}
-          onStop={stopTimer}
-          onStartPreset={startTimer}
-        />
-
-        {/* Focused Exercise Card */}
-        <section className="card-surface p-5 space-y-5">
-          {/* Exercise Title + Single Info Button */}
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0 space-y-1">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-tertiary)]">
-                Esercizio {safeIdx + 1} di {enriched.length} ·{" "}
-                <span className="text-[#5E5CE6]">{current.targetMuscle}</span>
-              </div>
-              <h1 className="text-[19px] font-bold leading-snug tracking-tight">
-                {current.exerciseName}
-              </h1>
-              <div className="text-xs text-[var(--text-secondary)]">
-                Target: <strong>{current.sets.length} × {current.repRange}</strong>{" "}
-                · Rec. {current.rest}
-              </div>
-              {prevRecord && (
-                <div className="text-xs text-[var(--text-tertiary)] tabular-nums">
-                  Ultima volta: {prevRecord.text}
-                </div>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setShowInfoSheet(true)}
-              className="shrink-0 w-10 h-10 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center active:scale-95 transition"
-              aria-label="Info, video e opzioni esercizio"
+        {/* Exercise Title + Set Progress Bars + Set Subtitle */}
+        <div className="space-y-2.5 pt-1">
+          <div>
+            <h1
+              className={`font-display ${titleSizeClass} uppercase leading-[0.94] tracking-[-0.015em] text-[var(--ghisa-text)] line-clamp-2`}
             >
-              <Info className="w-5 h-5" />
-            </button>
+              {titleHeadline}
+            </h1>
+            {titleDetail && (
+              <p className="text-[14px] text-[var(--ghisa-text-muted)] truncate mt-1">
+                {titleDetail}
+              </p>
+            )}
           </div>
 
-          {/* Clean Set Rows */}
-          <div className="space-y-2.5">
-            <div className="grid grid-cols-[26px_1fr_64px_52px_44px] gap-2 px-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-tertiary)]">
-              <span className="text-center">#</span>
-              <span className="text-center">Kg</span>
-              <span className="text-center">Rip</span>
-              <span className="text-center">RPE</span>
-              <span className="text-center">OK</span>
-            </div>
-
+          {/* Segmented Set Progress Bars (1 per set, 250ms fill) */}
+          <div
+            className="grid gap-2"
+            style={{
+              gridTemplateColumns: `repeat(${current.sets.length}, minmax(0, 1fr))`,
+            }}
+            role="group"
+            aria-label={`Avanzamento serie: ${
+              current.sets.filter((s) => s.completed).length
+            } di ${current.sets.length}`}
+          >
             {current.sets.map((st) => {
-              const isNext = nextUncompletedSet?.setNumber === st.setNumber;
+              const isSelected = st.setNumber === activeSet.setNumber;
               return (
-                <div key={st.setNumber} className="space-y-1.5">
-                  <div
-                    className={`grid grid-cols-[26px_1fr_64px_52px_44px] gap-2 items-center p-2 rounded-2xl transition ${
-                      st.completed
-                        ? "bg-[#34C759]/12"
-                        : isNext
-                        ? "bg-[var(--bg-elevated)] ring-1 ring-[var(--accent-primary)]/35"
-                        : "bg-[var(--bg-elevated)]"
+                <button
+                  key={st.setNumber}
+                  type="button"
+                  onClick={() => setSelectedSetNumber(st.setNumber)}
+                  aria-label={`Serie ${st.setNumber}${
+                    st.completed ? ", completata" : isSelected ? ", attiva" : ""
+                  }`}
+                  className="py-2 flex items-center"
+                >
+                  <span
+                    className={`relative block w-full h-2.5 rounded-full overflow-hidden ${
+                      isSelected && !st.completed
+                        ? "bg-[var(--ghisa-border-strong)] ring-2 ring-[var(--ghisa-accent)]"
+                        : "bg-[var(--ghisa-border)]"
                     }`}
                   >
-                    <span className="text-xs font-bold text-center text-[var(--text-secondary)] tabular-nums">
-                      {st.setNumber}
-                    </span>
-
-                    {/* Kg control */}
-                    <div className="flex items-center bg-[var(--bg-card)] rounded-xl border border-[var(--border-subtle)] h-11 overflow-hidden">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateDraftSet(current.programExerciseId, st.setNumber, {
-                            weight: Math.max(0, (st.weight || 0) - 2.5),
-                          })
-                        }
-                        aria-label="Riduci 2.5 kg"
-                        className="w-9 h-full flex items-center justify-center text-[var(--text-secondary)] active:bg-[var(--bg-subtle)]"
-                      >
-                        <Minus className="w-3.5 h-3.5" />
-                      </button>
-                      <input
-                        type="number"
-                        step="0.5"
-                        inputMode="decimal"
-                        value={st.weight || ""}
-                        placeholder="0"
-                        onChange={(e) =>
-                          updateDraftSet(current.programExerciseId, st.setNumber, {
-                            weight: Number(e.target.value) || 0,
-                          })
-                        }
-                        className="w-full min-w-0 text-center text-base font-bold tabular-nums bg-transparent outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateDraftSet(current.programExerciseId, st.setNumber, {
-                            weight: (st.weight || 0) + 2.5,
-                          })
-                        }
-                        aria-label="Aumenta 2.5 kg"
-                        className="w-9 h-full flex items-center justify-center text-[var(--text-secondary)] active:bg-[var(--bg-subtle)]"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    {/* Reps */}
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      value={st.reps || ""}
-                      placeholder="8"
-                      onChange={(e) =>
-                        updateDraftSet(current.programExerciseId, st.setNumber, {
-                          reps: Number(e.target.value) || 0,
-                        })
-                      }
-                      className="w-full h-11 text-center text-base font-bold tabular-nums bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-xl outline-none"
-                    />
-
-                    {/* RPE tap pill */}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setRpeTargetSet(
-                          rpeTargetSet === st.setNumber ? null : st.setNumber
-                        )
-                      }
-                      className="w-full h-11 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] text-xs font-bold tabular-nums"
-                    >
-                      {st.rpe ?? "8.5"}
-                    </button>
-
-                    {/* Check circle */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const nextDone = !st.completed;
-                        updateDraftSet(current.programExerciseId, st.setNumber, {
-                          completed: nextDone,
-                        });
-                        if (nextDone) startTimer(restDefaultSec);
+                    <span
+                      className="animate-set-bar absolute inset-0 rounded-full bg-[var(--ghisa-accent)]"
+                      style={{
+                        transform: st.completed ? "scaleX(1)" : "scaleX(0)",
                       }}
-                      aria-label={`Serie ${st.setNumber} completata`}
-                      className={`w-11 h-11 rounded-full flex items-center justify-center mx-auto transition active:scale-90 ${
-                        st.completed
-                          ? "bg-[#34C759] text-white"
-                          : "bg-[var(--bg-card)] border border-[var(--border-hairline)] text-[var(--text-tertiary)]"
-                      }`}
-                    >
-                      <Check className="w-5 h-5 stroke-[2.6]" />
-                    </button>
-                  </div>
-
-                  {/* Inline RPE Picker only when tapped */}
-                  {rpeTargetSet === st.setNumber && (
-                    <div className="flex items-center justify-between gap-1 px-2 py-2 rounded-xl bg-[var(--bg-subtle)]">
-                      {RPE_OPTIONS.map((r) => (
-                        <button
-                          key={r}
-                          type="button"
-                          onClick={() => {
-                            updateDraftSet(
-                              current.programExerciseId,
-                              st.setNumber,
-                              { rpe: r }
-                            );
-                            setRpeTargetSet(null);
-                          }}
-                          className={`flex-1 py-1.5 rounded-lg text-xs font-bold tabular-nums transition ${
-                            st.rpe === r
-                              ? "bg-[var(--accent-primary)] text-white"
-                              : "bg-[var(--bg-card)] text-[var(--text-primary)]"
-                          }`}
-                        >
-                          {r}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                    />
+                  </span>
+                </button>
               );
             })}
           </div>
 
-          {/* Subtle single summary footer */}
-          {currentBestE1rm > 0 && (
-            <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between text-xs">
-              <span className="text-[var(--text-secondary)] tabular-nums">
-                e1RM stimato:{" "}
-                <strong className="text-[var(--text-primary)]">
-                  {currentBestE1rm} kg
-                </strong>
+          {/* Subtitle: "Serie 2 di 4 · l'ultima volta 80 kg × 8" */}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px] text-[var(--ghisa-text-muted)] tabular-nums">
+            <span className="font-semibold text-[var(--ghisa-text)]">
+              Serie {activeSet.setNumber} di {current.sets.length}
+            </span>
+            {activeSet.isWarmup && (
+              <span className="px-2.5 py-0.5 rounded-full bg-[var(--ghisa-border)] text-[14px] font-semibold text-[var(--ghisa-accent)]">
+                Riscaldamento
               </span>
-              {isNewPr && (
-                <span className="inline-flex items-center gap-1 font-bold text-[#FF9500]">
-                  <Trophy className="w-3.5 h-3.5" /> Nuovo PR
-                </span>
-              )}
-            </div>
-          )}
-        </section>
-      </div>
-
-      {/* Fixed Bottom 1-Thumb Bar */}
-      <div className="fixed bottom-0 left-0 right-0 z-30 glass-bar pb-safe">
-        <div className="max-w-lg mx-auto px-4 pt-3 pb-1 flex items-center gap-2.5">
-          <button
-            type="button"
-            disabled={safeIdx === 0}
-            onClick={() => {
-              setActiveIndex((i) => Math.max(0, i - 1));
-              setRpeTargetSet(null);
-            }}
-            aria-label="Esercizio precedente"
-            className="w-12 h-12 rounded-2xl bg-[var(--bg-subtle)] text-[var(--text-primary)] flex items-center justify-center disabled:opacity-35 active:scale-95 transition shrink-0"
-          >
-            <ChevronLeft className="w-5 h-5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={handlePrimaryAction}
-            className={`flex-1 h-12 rounded-2xl text-white font-semibold text-sm shadow-sm active:scale-[0.98] transition px-3 truncate ${primaryBtnColor}`}
-          >
-            {primaryBtnLabel}
-          </button>
-
-          <button
-            type="button"
-            disabled={safeIdx === enriched.length - 1}
-            onClick={() => {
-              setActiveIndex((i) => Math.min(enriched.length - 1, i + 1));
-              setRpeTargetSet(null);
-            }}
-            aria-label="Esercizio successivo"
-            className="w-12 h-12 rounded-2xl bg-[var(--bg-subtle)] text-[var(--text-primary)] flex items-center justify-center disabled:opacity-35 active:scale-95 transition shrink-0"
-          >
-            <ChevronRight className="w-5 h-5" />
-          </button>
+            )}
+            <span aria-hidden="true">·</span>
+            <span>
+              {prevSetForIndex
+                ? `l'ultima volta ${formatWeightWithUnit(
+                    prevSetForIndex.weight,
+                    unit
+                  )} × ${prevSetForIndex.reps}`
+                : `target ${current.repRange} rip · pausa ${formatRestDurationLabel(
+                    current.restSeconds
+                  )}`}
+            </span>
+          </div>
         </div>
       </div>
 
-      {/* Exercise Info, Video & Options BottomSheet */}
-      <BottomSheet
-        open={showInfoSheet}
-        title={current.exerciseName}
-        subtitle={`${current.targetMuscle} · Target ${current.sets.length}×${current.repRange}`}
-        onClose={() => setShowInfoSheet(false)}
-      >
-        <div className="space-y-4">
-          {current.videoUrl && (
-            <a
-              href={current.videoUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="w-full py-3.5 px-4 rounded-2xl bg-[var(--accent-primary)] text-white text-sm font-semibold flex items-center justify-center gap-2"
+      {/* LOWER THUMB ZONE: Giant Weight & Reps Cards + 112px SERIE FATTA CTA */}
+      <div className="space-y-3 pt-4">
+        {/* PESO CONTROL CARD */}
+        <section
+          aria-label="Peso"
+          className="ghisa-panel px-4 py-3.5 space-y-1"
+        >
+          <div className="flex items-center justify-between text-[14px] font-semibold uppercase tracking-wider text-[var(--ghisa-text-muted)]">
+            <span>Peso ({unit})</span>
+            <span className="tabular-nums">
+              Passo ±{formatItalianNumber(displayStep, 2)} {unit}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <GhisaRoundStepperButton
+              ariaLabel={`Riduci peso di ${formatItalianNumber(displayStep, 2)} ${unit}`}
+              disabled={displayWeight <= 0}
+              onStep={() => handleStepWeight(-1)}
             >
-              Apri Video Esecuzione
-              <ExternalLink className="w-4 h-4" />
-            </a>
-          )}
-
-          {current.ptNotes && (
-            <div className="card-elevated p-4 space-y-1.5">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-tertiary)]">
-                Indicazioni del PT
-              </div>
-              <p className="text-sm text-[var(--text-secondary)] whitespace-pre-line leading-relaxed">
-                {current.ptNotes}
-              </p>
-            </div>
-          )}
-
-          {/* Set count & Note */}
-          <div className="space-y-2.5">
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => addDraftSet(current.programExerciseId)}
-                className="py-3 rounded-2xl bg-[var(--bg-subtle)] text-sm font-semibold flex items-center justify-center gap-1.5"
-              >
-                <Plus className="w-4 h-4 text-[var(--accent-primary)]" />
-                Aggiungi Serie
-              </button>
-              <button
-                type="button"
-                disabled={current.sets.length <= 1}
-                onClick={() =>
-                  removeDraftSet(
-                    current.programExerciseId,
-                    current.sets[current.sets.length - 1].setNumber
-                  )
-                }
-                className="py-3 rounded-2xl bg-[var(--bg-subtle)] text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40"
-              >
-                <Trash2 className="w-4 h-4 text-[#FA114F]" />
-                Togli Serie
-              </button>
-            </div>
+              <Minus className="w-8 h-8 stroke-[2.8]" aria-hidden="true" />
+            </GhisaRoundStepperButton>
 
             <button
               type="button"
-              onClick={() => {
-                setShowInfoSheet(false);
-                setShowSwapModal(true);
-              }}
-              className="w-full py-3 rounded-2xl bg-[var(--bg-subtle)] text-sm font-semibold flex items-center justify-center gap-2"
+              onClick={() => setKeypadTarget("weight")}
+              aria-label={`Peso attuale ${weightFormatted} ${unit}. Tocca per tastierino numerico`}
+              className="ghisa-pressable flex-1 min-w-0 min-h-[96px] rounded-[20px] flex items-center justify-center active:bg-[var(--ghisa-bg)]"
             >
-              <ArrowLeftRight className="w-4 h-4" />
-              Sostituisci Esercizio
+              <AnimatedHeroNumber
+                numericValue={displayWeight}
+                displayText={weightFormatted}
+              />
             </button>
 
+            <GhisaRoundStepperButton
+              ariaLabel={`Aumenta peso di ${formatItalianNumber(displayStep, 2)} ${unit}`}
+              onStep={() => handleStepWeight(1)}
+            >
+              <Plus className="w-8 h-8 stroke-[2.8]" aria-hidden="true" />
+            </GhisaRoundStepperButton>
+          </div>
+        </section>
+
+        {/* RIPETIZIONI CONTROL CARD */}
+        <section
+          aria-label="Ripetizioni"
+          className="ghisa-panel px-4 py-3.5 space-y-1"
+        >
+          <div className="flex items-center justify-between text-[14px] font-semibold uppercase tracking-wider text-[var(--ghisa-text-muted)]">
+            <span>Ripetizioni</span>
+            <span className="tabular-nums">
+              {activeSet.rpe
+                ? `RPE ${formatItalianNumber(activeSet.rpe, 1)}`
+                : `Target ${current.repRange}`}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <GhisaRoundStepperButton
+              ariaLabel="Riduci 1 ripetizione"
+              disabled={activeSet.reps <= 0}
+              onStep={() => handleStepReps(-1)}
+            >
+              <Minus className="w-8 h-8 stroke-[2.8]" aria-hidden="true" />
+            </GhisaRoundStepperButton>
+
+            <button
+              type="button"
+              onClick={() => setKeypadTarget("reps")}
+              aria-label={`Ripetizioni attuali ${repsFormatted}. Tocca per tastierino numerico`}
+              className="ghisa-pressable flex-1 min-w-0 min-h-[96px] rounded-[20px] flex items-center justify-center active:bg-[var(--ghisa-bg)]"
+            >
+              <AnimatedHeroNumber
+                numericValue={activeSet.reps}
+                displayText={repsFormatted}
+              />
+            </button>
+
+            <GhisaRoundStepperButton
+              ariaLabel="Aumenta 1 ripetizione"
+              onStep={() => handleStepReps(1)}
+            >
+              <Plus className="w-8 h-8 stroke-[2.8]" aria-hidden="true" />
+            </GhisaRoundStepperButton>
+          </div>
+        </section>
+
+        {/* PRIMARY FULL-WIDTH CTA — 112px HIGH */}
+        <div className="pt-1">
+          <GhisaButton
+            variant="primary"
+            size="hero"
+            fullWidth
+            onClick={handleCompleteSet}
+          >
+            {ctaLabel}
+          </GhisaButton>
+        </div>
+      </div>
+
+      {/* CUSTOM NUMERIC KEYPAD SHEET */}
+      <NumericKeypadSheet
+        open={keypadTarget !== null}
+        label={keypadTarget === "weight" ? `Peso (${unit})` : "Ripetizioni"}
+        unit={keypadTarget === "weight" ? unit : "rip"}
+        initialValue={
+          keypadTarget === "weight" ? displayWeight : activeSet.reps
+        }
+        allowDecimal={keypadTarget === "weight"}
+        onConfirm={(val) => {
+          if (keypadTarget === "weight") {
+            updateDraftSet(current.programExerciseId, activeSet.setNumber, {
+              weight: fromDisplayWeight(val, unit),
+            });
+          } else if (keypadTarget === "reps") {
+            updateDraftSet(current.programExerciseId, activeSet.setNumber, {
+              reps: Math.max(0, Math.round(val)),
+            });
+          }
+        }}
+        onClose={() => setKeypadTarget(null)}
+      />
+
+      {/* SECONDARY MENU BOTTOM SHEET (rare actions) */}
+      <BottomSheet
+        open={showMenuSheet}
+        title="Opzioni serie & esercizio"
+        subtitle={`${current.exerciseName} · Serie ${activeSet.setNumber}/${current.sets.length}`}
+        onClose={() => setShowMenuSheet(false)}
+      >
+        <div className="space-y-5">
+          {/* Warmup toggle + RPE */}
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={() =>
+                updateDraftSet(current.programExerciseId, activeSet.setNumber, {
+                  isWarmup: !activeSet.isWarmup,
+                })
+              }
+              aria-pressed={Boolean(activeSet.isWarmup)}
+              className={`ghisa-pressable w-full min-h-[54px] px-4 rounded-[20px] flex items-center justify-between border ${
+                activeSet.isWarmup
+                  ? "bg-[var(--ghisa-accent)] text-[var(--ghisa-on-accent)] border-[var(--ghisa-accent)]"
+                  : "bg-[var(--ghisa-bg)] text-[var(--ghisa-text)] border-[var(--ghisa-border-strong)]"
+              }`}
+            >
+              <span className="flex items-center gap-2.5 text-[16px] font-semibold">
+                <Flame className="w-5 h-5" aria-hidden="true" />
+                Serie di riscaldamento
+              </span>
+              <span className="text-[14px] font-bold uppercase">
+                {activeSet.isWarmup ? "Attiva" : "No"}
+              </span>
+            </button>
+
+            <div className="space-y-2">
+              <div className="text-[14px] font-semibold text-[var(--ghisa-text-muted)]">
+                RPE serie {activeSet.setNumber}
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {RPE_OPTIONS.map((r) => {
+                  const sel = activeSet.rpe === r;
+                  return (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() =>
+                        updateDraftSet(
+                          current.programExerciseId,
+                          activeSet.setNumber,
+                          { rpe: r }
+                        )
+                      }
+                      className={`ghisa-pressable min-h-[48px] rounded-[16px] font-display text-[22px] ${
+                        sel
+                          ? "bg-[var(--ghisa-accent)] text-[var(--ghisa-on-accent)]"
+                          : "bg-[var(--ghisa-bg)] border border-[var(--ghisa-border-strong)] text-[var(--ghisa-text)]"
+                      }`}
+                    >
+                      {formatItalianNumber(r, 1)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Per-exercise weight step */}
+          <div className="space-y-2">
+            <div className="text-[14px] font-semibold text-[var(--ghisa-text-muted)]">
+              Passo carico per questo esercizio
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {STEP_OPTIONS_KG.map((stepKg) => {
+                const active = Math.abs(current.weightStepKg - stepKg) < 0.01;
+                const disp = toDisplayStep(stepKg, unit);
+                return (
+                  <button
+                    key={stepKg}
+                    type="button"
+                    onClick={() =>
+                      updateExerciseDefaults(
+                        current.exerciseId,
+                        { weightStepKg: stepKg },
+                        {
+                          microcycleId: draft.microcycleId,
+                          sessionId: draft.sessionId,
+                          programExerciseId: current.programExerciseId,
+                        }
+                      )
+                    }
+                    className={`ghisa-pressable min-h-[48px] rounded-[16px] text-[15px] font-bold tabular-nums ${
+                      active
+                        ? "bg-[var(--ghisa-accent)] text-[var(--ghisa-on-accent)]"
+                        : "bg-[var(--ghisa-bg)] border border-[var(--ghisa-border-strong)] text-[var(--ghisa-text)]"
+                    }`}
+                  >
+                    ±{formatItalianNumber(disp, 2)} {unit}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Per-exercise rest duration */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-[14px] font-semibold text-[var(--ghisa-text-muted)]">
+              <span className="flex items-center gap-1.5">
+                <Clock className="w-4 h-4" aria-hidden="true" />
+                Durata pausa esercizio
+              </span>
+              <span className="text-[var(--ghisa-text)] tabular-nums">
+                {formatRestDurationLabel(current.restSeconds)}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {REST_PRESET_SECONDS.map((sec) => {
+                const active = current.restSeconds === sec;
+                return (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() =>
+                      updateExerciseDefaults(
+                        current.exerciseId,
+                        { defaultRestSeconds: sec },
+                        {
+                          microcycleId: draft.microcycleId,
+                          sessionId: draft.sessionId,
+                          programExerciseId: current.programExerciseId,
+                        }
+                      )
+                    }
+                    className={`ghisa-pressable min-h-[48px] rounded-[16px] text-[15px] font-bold tabular-nums ${
+                      active
+                        ? "bg-[var(--ghisa-accent)] text-[var(--ghisa-on-accent)]"
+                        : "bg-[var(--ghisa-bg)] border border-[var(--ghisa-border-strong)] text-[var(--ghisa-text)]"
+                    }`}
+                  >
+                    {formatRestDurationLabel(sec)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Add / remove set + Sound toggle */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <GhisaButton
+              variant="secondary"
+              size="md"
+              onClick={() => addDraftSet(current.programExerciseId)}
+            >
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              Aggiungi serie
+            </GhisaButton>
+            <GhisaButton
+              variant="secondary"
+              size="md"
+              disabled={current.sets.length <= 1}
+              onClick={() =>
+                removeDraftSet(
+                  current.programExerciseId,
+                  current.sets[current.sets.length - 1].setNumber
+                )
+              }
+            >
+              <Trash2 className="w-4 h-4" aria-hidden="true" />
+              Togli serie
+            </GhisaButton>
+          </div>
+
+          {/* Skip / Swap / Sound */}
+          <div className="space-y-2.5">
+            <GhisaButton
+              variant="secondary"
+              size="md"
+              fullWidth
+              onClick={() => {
+                toggleSkipDraftExercise(current.programExerciseId);
+                const next = enriched.find(
+                  (e) =>
+                    e.index !== safeIdx &&
+                    !e.isSkipped &&
+                    e.sets.some((s) => !s.completed)
+                );
+                if (next) setDraftActiveIndex(next.index);
+                setShowMenuSheet(false);
+              }}
+            >
+              <SkipForward className="w-5 h-5" aria-hidden="true" />
+              {current.isSkipped ? "Ripristina esercizio" : "Salta esercizio"}
+            </GhisaButton>
+
+            <GhisaButton
+              variant="secondary"
+              size="md"
+              fullWidth
+              onClick={() => {
+                setShowMenuSheet(false);
+                setShowSwapModal(true);
+              }}
+            >
+              <ArrowLeftRight className="w-5 h-5" aria-hidden="true" />
+              Sostituisci esercizio
+            </GhisaButton>
+
+            <button
+              type="button"
+              onClick={() => setSoundEnabled(!state.soundEnabled)}
+              className="ghisa-pressable w-full min-h-[52px] px-4 rounded-[20px] bg-[var(--ghisa-bg)] border border-[var(--ghisa-border-strong)] flex items-center justify-between text-[15px] font-semibold"
+            >
+              <span className="flex items-center gap-2.5">
+                {state.soundEnabled ? (
+                  <Volume2 className="w-5 h-5 text-[var(--ghisa-accent)]" aria-hidden="true" />
+                ) : (
+                  <VolumeX className="w-5 h-5 text-[var(--ghisa-text-muted)]" aria-hidden="true" />
+                )}
+                Suono a fine pausa
+              </span>
+              <span className="text-[14px] font-bold uppercase text-[var(--ghisa-accent)]">
+                {state.soundEnabled ? "Attivo" : "Muto"}
+              </span>
+            </button>
+          </div>
+
+          {/* Exercise Notes + PT guidance + Video */}
+          <div className="space-y-2.5">
+            <label className="flex items-center gap-1.5 text-[14px] font-semibold text-[var(--ghisa-text-muted)]">
+              <StickyNote className="w-4 h-4" aria-hidden="true" />
+              Note esercizio
+            </label>
             <textarea
               rows={2}
-              placeholder="Nota personale per questo esercizio..."
+              placeholder="Aggiungi una nota su assetto, dolore o sensazione..."
               value={current.note || ""}
               onChange={(e) =>
                 updateDraftExerciseNote(
@@ -650,16 +1145,109 @@ export function WorkoutPlayer({ onMinimize }: { onMinimize: () => void }) {
                   e.target.value
                 )
               }
-              className="w-full p-3.5 rounded-2xl bg-[var(--bg-elevated)] outline-none resize-none"
+              className="w-full p-3.5 rounded-[16px] bg-[var(--ghisa-bg)] border border-[var(--ghisa-border-strong)] text-[var(--ghisa-text)] outline-none resize-none"
             />
+
+            {current.videoUrl && (
+              <a
+                href={current.videoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="ghisa-pressable w-full min-h-[52px] px-4 rounded-[20px] bg-[var(--ghisa-bg)] border border-[var(--ghisa-border-strong)] text-[15px] font-semibold text-[var(--ghisa-accent)] flex items-center justify-center gap-2"
+              >
+                Apri video esecuzione
+                <ExternalLink className="w-4 h-4" aria-hidden="true" />
+              </a>
+            )}
+
+            {current.ptNotes && (
+              <div className="p-4 rounded-[20px] bg-[var(--ghisa-bg)] border border-[var(--ghisa-border)] space-y-1">
+                <div className="text-[14px] font-semibold uppercase tracking-wider text-[var(--ghisa-text-muted)]">
+                  Indicazioni PT
+                </div>
+                <p className="text-[14px] text-[var(--ghisa-text)] whitespace-pre-line leading-relaxed">
+                  {current.ptNotes}
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Quick jump between exercises in this session */}
+          <div className="space-y-2">
+            <div className="flex items-center gap-1.5 text-[14px] font-semibold text-[var(--ghisa-text-muted)]">
+              <ListChecks className="w-4 h-4" aria-hidden="true" />
+              Esercizi della sessione
+            </div>
+            <div className="space-y-1.5">
+              {enriched.map((ex) => {
+                const doneCnt = ex.sets.filter((s) => s.completed).length;
+                const isCur = ex.index === safeIdx;
+                return (
+                  <button
+                    key={ex.programExerciseId}
+                    type="button"
+                    onClick={() => {
+                      setDraftActiveIndex(ex.index);
+                      setShowMenuSheet(false);
+                    }}
+                    className={`ghisa-pressable w-full min-h-[52px] px-3.5 py-2.5 rounded-[16px] flex items-center justify-between gap-2 text-left border ${
+                      isCur
+                        ? "bg-[var(--ghisa-accent)] text-[var(--ghisa-on-accent)] border-[var(--ghisa-accent)]"
+                        : "bg-[var(--ghisa-bg)] text-[var(--ghisa-text)] border-[var(--ghisa-border)]"
+                    }`}
+                  >
+                    <span className="text-[15px] font-semibold truncate">
+                      {ex.index + 1}. {splitExerciseTitle(ex.exerciseName).headline}
+                      {ex.isSkipped ? " (Saltato)" : ""}
+                    </span>
+                    <span className="font-display text-[20px] shrink-0">
+                      {doneCnt}/{ex.sets.length}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Finish / Discard workout */}
+          <div className="pt-2 border-t border-[var(--ghisa-border)] space-y-2.5">
+            <GhisaButton
+              variant="primary"
+              size="lg"
+              fullWidth
+              onClick={() => {
+                setShowMenuSheet(false);
+                setShowFinishSheet(true);
+              }}
+            >
+              Termina allenamento
+            </GhisaButton>
+            <GhisaButton
+              variant="danger"
+              size="md"
+              fullWidth
+              onClick={() => {
+                if (
+                  window.confirm(
+                    "Vuoi scartare l'allenamento in corso senza salvarlo?"
+                  )
+                ) {
+                  cancelBackgroundRestNotification();
+                  setShowMenuSheet(false);
+                  cancelDraft();
+                }
+              }}
+            >
+              Scarta sessione senza salvare
+            </GhisaButton>
           </div>
         </div>
       </BottomSheet>
 
-      {/* Swap Exercise Library Modal */}
+      {/* SWAP EXERCISE MODAL */}
       <ExerciseLibraryModal
         open={showSwapModal}
-        title="Sostituisci Esercizio"
+        title="Sostituisci esercizio"
         onClose={() => setShowSwapModal(false)}
         onSelect={(newEx) => {
           swapDraftExercise(current.programExerciseId, newEx);
@@ -667,28 +1255,31 @@ export function WorkoutPlayer({ onMinimize }: { onMinimize: () => void }) {
         }}
       />
 
-      {/* Finish / Cancel Session BottomSheet */}
+      {/* FINISH SESSION SHEET */}
       <BottomSheet
         open={showFinishSheet}
-        title="Concludi Sessione"
-        subtitle={`${doneSets} su ${totalSets} serie completate · ${elapsedMin} min (${Math.round(sessionProgressPct)}%)`}
+        title="Termina allenamento"
+        subtitle={`${enriched.reduce(
+          (acc, e) => acc + e.sets.filter((s) => s.completed).length,
+          0
+        )} serie completate · ${elapsedLabel}`}
         onClose={() => setShowFinishSheet(false)}
       >
         <div className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-2">
-              Difficoltà (1 facile · 5 massima)
-            </label>
+          <div className="space-y-2">
+            <div className="text-[14px] font-semibold text-[var(--ghisa-text-muted)]">
+              Difficoltà percepita (1 facile · 5 massima)
+            </div>
             <div className="grid grid-cols-5 gap-2">
               {[1, 2, 3, 4, 5].map((d) => (
                 <button
                   key={d}
                   type="button"
                   onClick={() => setDifficulty(d)}
-                  className={`h-11 rounded-xl text-sm font-bold transition ${
+                  className={`ghisa-pressable min-h-[52px] rounded-[16px] font-display text-[24px] ${
                     difficulty === d
-                      ? "bg-[#5E5CE6] text-white"
-                      : "bg-[var(--bg-subtle)] text-[var(--text-primary)]"
+                      ? "bg-[var(--ghisa-accent)] text-[var(--ghisa-on-accent)]"
+                      : "bg-[var(--ghisa-bg)] border border-[var(--ghisa-border-strong)] text-[var(--ghisa-text)]"
                   }`}
                 >
                   {d}
@@ -697,10 +1288,10 @@ export function WorkoutPlayer({ onMinimize }: { onMinimize: () => void }) {
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-2">
+          <div className="space-y-2">
+            <div className="text-[14px] font-semibold text-[var(--ghisa-text-muted)]">
               Sensazione generale
-            </label>
+            </div>
             <div className="grid grid-cols-3 gap-2">
               {(
                 [
@@ -713,10 +1304,10 @@ export function WorkoutPlayer({ onMinimize }: { onMinimize: () => void }) {
                   key={o}
                   type="button"
                   onClick={() => setOutcome(o)}
-                  className={`py-2.5 px-2 rounded-xl text-xs font-semibold leading-tight transition ${
+                  className={`ghisa-pressable min-h-[52px] px-2 rounded-[16px] text-[14px] font-semibold leading-tight ${
                     outcome === o
-                      ? "bg-[var(--accent-primary)] text-white"
-                      : "bg-[var(--bg-subtle)] text-[var(--text-primary)]"
+                      ? "bg-[var(--ghisa-accent)] text-[var(--ghisa-on-accent)]"
+                      : "bg-[var(--ghisa-bg)] border border-[var(--ghisa-border-strong)] text-[var(--ghisa-text)]"
                   }`}
                 >
                   {o}
@@ -730,41 +1321,25 @@ export function WorkoutPlayer({ onMinimize }: { onMinimize: () => void }) {
             placeholder="Nota veloce sulla sessione (facoltativa)..."
             value={sessionNotes}
             onChange={(e) => setSessionNotes(e.target.value)}
-            className="w-full p-3.5 rounded-2xl bg-[var(--bg-elevated)] outline-none resize-none"
+            className="w-full p-3.5 rounded-[16px] bg-[var(--ghisa-bg)] border border-[var(--ghisa-border-strong)] text-[var(--ghisa-text)] outline-none resize-none"
           />
 
-          <div className="space-y-2 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                setShowFinishSheet(false);
-                completeWorkout({
-                  difficulty,
-                  outcome,
-                  notes: sessionNotes.trim() || undefined,
-                });
-              }}
-              className="w-full h-12 rounded-2xl bg-[#34C759] text-white font-bold text-sm"
-            >
-              Salva Allenamento
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (
-                  window.confirm(
-                    "Vuoi scartare l'allenamento in corso senza salvarlo?"
-                  )
-                ) {
-                  setShowFinishSheet(false);
-                  cancelDraft();
-                }
-              }}
-              className="w-full py-3 rounded-2xl text-xs font-semibold text-[#FA114F]"
-            >
-              Scarta senza salvare
-            </button>
-          </div>
+          <GhisaButton
+            variant="primary"
+            size="lg"
+            fullWidth
+            onClick={() => {
+              cancelBackgroundRestNotification();
+              setShowFinishSheet(false);
+              completeWorkout({
+                difficulty,
+                outcome,
+                notes: sessionNotes.trim() || undefined,
+              });
+            }}
+          >
+            Salva allenamento
+          </GhisaButton>
         </div>
       </BottomSheet>
     </div>

@@ -37,11 +37,13 @@ import type {
   ProgramSession,
   SetLog,
   ThemeMode,
+  WeightUnit,
   WorkoutLog,
 } from "@/types/app";
 
 const STORAGE_KEY = "gfit_app_state_v1";
 const SEED_EPOCH = "1970-01-01T00:00:00.000Z";
+const CURRENT_SCHEMA_VERSION = 2;
 
 export type SyncStatus =
   | "local"
@@ -62,10 +64,12 @@ function createInitialState(): AppState {
   };
 
   return {
-    version: 1,
+    version: CURRENT_SCHEMA_VERSION,
     // Epoch 0 so a fresh device never overwrites an existing Supabase cloud record!
     updatedAt: SEED_EPOCH,
-    theme: "light",
+    theme: "dark",
+    unit: "kg",
+    soundEnabled: true,
     activeMicrocycleId: seed.microcycles[0]?.id || "week-1",
     athlete: {
       ...seed.athlete,
@@ -86,12 +90,39 @@ function createInitialState(): AppState {
   };
 }
 
+/**
+ * Non-destructive migration (v1 -> v2):
+ * Preserves STORAGE_KEY ("gfit_app_state_v1") and all existing workoutLogs, microcycles,
+ * activeDraft, macroDays, chefPlan, customRecipes, and weighIns while backfilling
+ * new optional preferences (unit, soundEnabled, activeDraft timer fields).
+ */
 function mergeHydratedState(raw: Partial<AppState> | null): AppState {
   const base = createInitialState();
   if (!raw || typeof raw !== "object") return base;
+
+  const migratedDraft: ActiveWorkoutDraft | null = raw.activeDraft
+    ? {
+        ...raw.activeDraft,
+        activeExerciseIndex:
+          typeof raw.activeDraft.activeExerciseIndex === "number"
+            ? raw.activeDraft.activeExerciseIndex
+            : 0,
+        restTimerEndsAt: raw.activeDraft.restTimerEndsAt ?? null,
+        restTimerTotalSeconds: raw.activeDraft.restTimerTotalSeconds ?? 90,
+        skippedExerciseIds: Array.isArray(raw.activeDraft.skippedExerciseIds)
+          ? raw.activeDraft.skippedExerciseIds
+          : [],
+      }
+    : null;
+
   return {
     ...base,
     ...raw,
+    version: CURRENT_SCHEMA_VERSION,
+    theme: "dark",
+    unit: raw.unit === "lb" ? "lb" : "kg",
+    soundEnabled:
+      typeof raw.soundEnabled === "boolean" ? raw.soundEnabled : true,
     updatedAt: raw.updatedAt || SEED_EPOCH,
     athlete: {
       ...base.athlete,
@@ -111,6 +142,7 @@ function mergeHydratedState(raw: Partial<AppState> | null): AppState {
         ? raw.microcycles
         : base.microcycles,
     workoutLogs: Array.isArray(raw.workoutLogs) ? raw.workoutLogs : [],
+    activeDraft: migratedDraft,
     macroDays: raw.macroDays || {},
     customRecipes: Array.isArray(raw.customRecipes) ? raw.customRecipes : [],
     chefPlan: raw.chefPlan || base.chefPlan,
@@ -131,6 +163,8 @@ type AppContextValue = {
   lastCompletedWorkout: WorkoutLog | null;
   dismissCompletedSummary: () => void;
   setTheme: (theme: ThemeMode) => void;
+  setUnit: (unit: WeightUnit) => void;
+  setSoundEnabled: (enabled: boolean) => void;
   setActiveMicrocycle: (microcycleId: string) => void;
   startWorkout: (microcycleId: string, session: ProgramSession) => void;
   updateDraftSet: (
@@ -142,17 +176,35 @@ type AppContextValue = {
   removeDraftSet: (programExerciseId: string, setNumber: number) => void;
   updateDraftExerciseNote: (programExerciseId: string, note: string) => void;
   swapDraftExercise: (programExerciseId: string, newExercise: Exercise) => void;
+  setDraftRestTimer: (endsAt: number | null, totalSeconds?: number) => void;
+  setDraftActiveIndex: (index: number) => void;
+  toggleSkipDraftExercise: (programExerciseId: string) => void;
+  restoreDraftSnapshot: (snapshot: ActiveWorkoutDraft) => void;
   cancelDraft: () => void;
   completeWorkout: (meta?: {
     difficulty?: number;
     outcome?: WorkoutLog["outcome"];
     notes?: string;
   }) => WorkoutLog | null;
+  updateWorkoutLog: (
+    logId: string,
+    updater: (prev: WorkoutLog) => WorkoutLog
+  ) => void;
+  deleteWorkoutLog: (logId: string) => void;
   updateProgramExercise: (
     microcycleId: string,
     sessionId: string,
     programExerciseId: string,
     patch: Partial<ProgramExercise>
+  ) => void;
+  updateExerciseDefaults: (
+    exerciseId: string,
+    patch: { defaultRestSeconds?: number; weightStepKg?: number },
+    programContext?: {
+      microcycleId: string;
+      sessionId: string;
+      programExerciseId: string;
+    }
   ) => void;
   addExerciseToSession: (
     microcycleId: string,
@@ -165,6 +217,19 @@ type AppContextValue = {
     sessionId: string,
     programExerciseId: string
   ) => void;
+  reorderSessionExercises: (
+    microcycleId: string,
+    sessionId: string,
+    fromIndex: number,
+    toIndex: number
+  ) => void;
+  createProgramSession: (microcycleId: string, title: string) => ProgramSession;
+  renameProgramSession: (
+    microcycleId: string,
+    sessionId: string,
+    title: string
+  ) => void;
+  deleteProgramSession: (microcycleId: string, sessionId: string) => void;
   addCustomExercise: (ex: Omit<Exercise, "id" | "isCustom">) => Exercise;
   getMacroDay: (date?: string) => MacroDayLog;
   setDayMacroProfile: (date: string, profileId: MacroProfileId) => void;
@@ -242,15 +307,14 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     setMounted(true);
   }, []);
 
-  const resolvedTheme: "light" | "dark" =
-    state.theme === "system" ? (systemDark ? "dark" : "light") : state.theme;
+  const resolvedTheme: "light" | "dark" = systemDark ? "dark" : "dark";
 
   // Apply theme attribute to <html>
   useEffect(() => {
     if (!mounted) return;
-    document.documentElement.setAttribute("data-theme", resolvedTheme);
+    document.documentElement.setAttribute("data-theme", "dark");
     try {
-      localStorage.setItem("gfit_theme_cache", state.theme);
+      localStorage.setItem("gfit_theme_cache", "dark");
     } catch {
       // ignore
     }
@@ -453,6 +517,12 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         updatedAt: new Date().toISOString(),
       };
       stateRef.current = stamped;
+      // Save immediately to localStorage so every completed set & timer timestamp survives instant close
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(stamped));
+      } catch {
+        // ignore quota errors
+      }
       return stamped;
     });
   }, []);
@@ -471,6 +541,16 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     [commit]
   );
 
+  const setUnit = useCallback(
+    (unit: WeightUnit) => commit((s) => ({ ...s, unit })),
+    [commit]
+  );
+
+  const setSoundEnabled = useCallback(
+    (soundEnabled: boolean) => commit((s) => ({ ...s, soundEnabled })),
+    [commit]
+  );
+
   const setActiveMicrocycle = useCallback(
     (activeMicrocycleId: string) =>
       commit((s) => ({ ...s, activeMicrocycleId })),
@@ -485,8 +565,11 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         const lastLogByExercise = new Map<string, SetLog[]>();
         for (const wLog of s.workoutLogs) {
           for (const ex of wLog.exercises) {
-            if (!lastLogByExercise.has(ex.exerciseId) && ex.sets.length > 0) {
-              lastLogByExercise.set(ex.exerciseId, ex.sets);
+            const workingDone = ex.sets.filter((st) => st.completed && !st.isWarmup);
+            const fallbackDone = ex.sets.filter((st) => st.completed);
+            const pick = workingDone.length > 0 ? workingDone : fallbackDone;
+            if (!lastLogByExercise.has(ex.exerciseId) && pick.length > 0) {
+              lastLogByExercise.set(ex.exerciseId, pick);
             }
           }
         }
@@ -497,14 +580,22 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           sessionId: session.id,
           sessionTitle: session.title,
           startedAt: new Date().toISOString(),
+          activeExerciseIndex: 0,
+          restTimerEndsAt: null,
+          restTimerTotalSeconds: 90,
+          skippedExerciseIds: [],
           exercises: session.exercises.map((pe) => {
             const prevSets = lastLogByExercise.get(pe.exerciseId);
             const defaultReps = parseInt(pe.repRange, 10) || 8;
             const sets: SetLog[] = Array.from({ length: pe.sets || 3 }, (_, idx) => {
-              const prev = prevSets?.[idx] || prevSets?.[0];
-              const weight = pe.targetLoad || prev?.weight || 0;
+              const prev = prevSets?.[idx] || prevSets?.[prevSets.length - 1];
+              // Pre-fill from last completed session first so normal sets take 1 tap
+              const weight =
+                prev && prev.weight > 0
+                  ? prev.weight
+                  : pe.targetLoad || 0;
               const reps = prev?.reps || defaultReps;
-              const rpe = pe.targetRpe || prev?.rpe || 8.5;
+              const rpe = prev?.rpe ?? pe.targetRpe ?? 8.5;
               return {
                 setNumber: idx + 1,
                 weight,
@@ -512,6 +603,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
                 rpe,
                 e1rm: calculateE1RM(weight, reps, rpe, s.rpeTable),
                 completed: false,
+                isWarmup: false,
               };
             });
             return {
@@ -656,6 +748,77 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     [commit]
   );
 
+  const setDraftRestTimer = useCallback(
+    (endsAt: number | null, totalSeconds?: number) => {
+      commit((s) => {
+        if (!s.activeDraft) return s;
+        return {
+          ...s,
+          activeDraft: {
+            ...s.activeDraft,
+            restTimerEndsAt: endsAt,
+            restTimerTotalSeconds:
+              totalSeconds ?? s.activeDraft.restTimerTotalSeconds ?? 90,
+          },
+        };
+      });
+    },
+    [commit]
+  );
+
+  const setDraftActiveIndex = useCallback(
+    (index: number) => {
+      commit((s) => {
+        if (!s.activeDraft) return s;
+        const clamped = Math.max(
+          0,
+          Math.min(index, Math.max(0, s.activeDraft.exercises.length - 1))
+        );
+        return {
+          ...s,
+          activeDraft: {
+            ...s.activeDraft,
+            activeExerciseIndex: clamped,
+          },
+        };
+      });
+    },
+    [commit]
+  );
+
+  const toggleSkipDraftExercise = useCallback(
+    (programExerciseId: string) => {
+      commit((s) => {
+        if (!s.activeDraft) return s;
+        const skipped = s.activeDraft.skippedExerciseIds || [];
+        const exists = skipped.includes(programExerciseId);
+        return {
+          ...s,
+          activeDraft: {
+            ...s.activeDraft,
+            skippedExerciseIds: exists
+              ? skipped.filter((id) => id !== programExerciseId)
+              : [...skipped, programExerciseId],
+          },
+        };
+      });
+    },
+    [commit]
+  );
+
+  const restoreDraftSnapshot = useCallback(
+    (snapshot: ActiveWorkoutDraft) => {
+      commit((s) => ({
+        ...s,
+        activeDraft: {
+          ...snapshot,
+          restTimerEndsAt: null,
+        },
+      }));
+    },
+    [commit]
+  );
+
   const cancelDraft = useCallback(
     () => commit((s) => ({ ...s, activeDraft: null })),
     [commit]
@@ -684,7 +847,9 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         for (const st of ex.sets) {
           if (st.completed) {
             completedSets += 1;
-            totalTonnage += (st.weight || 0) * (st.reps || 0);
+            if (!st.isWarmup) {
+              totalTonnage += (st.weight || 0) * (st.reps || 0);
+            }
           }
         }
       }
@@ -808,8 +973,9 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
                 ...mc,
                 sessions: mc.sessions.map((sess) => {
                   if (sess.id !== sessionId) return sess;
+                  const restSec = exercise.defaultRestSeconds ?? 90;
                   const newPe: ProgramExercise = {
-                    id: `pe-${Date.now()}`,
+                    id: `pe-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
                     exerciseId: exercise.id,
                     exerciseName: exercise.name,
                     targetMuscle: exercise.muscleGroup,
@@ -818,7 +984,9 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
                     jumpSetOrder: 1,
                     sets: 3,
                     repRange: "8-12",
-                    rest: "1,5-3 minuti",
+                    rest: `${restSec} s`,
+                    restSeconds: restSec,
+                    weightStepKg: exercise.weightStepKg ?? 2.5,
                     videoUrl: exercise.videoUrl,
                     notes: exercise.notes,
                   };
@@ -855,6 +1023,241 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       }));
     },
     [commit]
+  );
+
+  const updateExerciseDefaults = useCallback(
+    (
+      exerciseId: string,
+      patch: { defaultRestSeconds?: number; weightStepKg?: number },
+      programContext?: {
+        microcycleId: string;
+        sessionId: string;
+        programExerciseId: string;
+      }
+    ) => {
+      commit((s) => ({
+        ...s,
+        exercises: s.exercises.map((ex) =>
+          ex.id === exerciseId ? { ...ex, ...patch } : ex
+        ),
+        microcycles: programContext
+          ? s.microcycles.map((mc) =>
+              mc.id !== programContext.microcycleId
+                ? mc
+                : {
+                    ...mc,
+                    sessions: mc.sessions.map((sess) =>
+                      sess.id !== programContext.sessionId
+                        ? sess
+                        : {
+                            ...sess,
+                            exercises: sess.exercises.map((pe) =>
+                              pe.id !== programContext.programExerciseId
+                                ? pe
+                                : {
+                                    ...pe,
+                                    ...(patch.defaultRestSeconds !== undefined
+                                      ? {
+                                          restSeconds: patch.defaultRestSeconds,
+                                          rest: `${patch.defaultRestSeconds} s`,
+                                        }
+                                      : {}),
+                                    ...(patch.weightStepKg !== undefined
+                                      ? { weightStepKg: patch.weightStepKg }
+                                      : {}),
+                                  }
+                            ),
+                          }
+                    ),
+                  }
+            )
+          : s.microcycles,
+      }));
+    },
+    [commit]
+  );
+
+  const reorderSessionExercises = useCallback(
+    (
+      microcycleId: string,
+      sessionId: string,
+      fromIndex: number,
+      toIndex: number
+    ) => {
+      commit((s) => ({
+        ...s,
+        microcycles: s.microcycles.map((mc) =>
+          mc.id !== microcycleId
+            ? mc
+            : {
+                ...mc,
+                sessions: mc.sessions.map((sess) => {
+                  if (sess.id !== sessionId) return sess;
+                  const list = [...sess.exercises];
+                  if (
+                    fromIndex < 0 ||
+                    toIndex < 0 ||
+                    fromIndex >= list.length ||
+                    toIndex >= list.length ||
+                    fromIndex === toIndex
+                  ) {
+                    return sess;
+                  }
+                  const [moved] = list.splice(fromIndex, 1);
+                  list.splice(toIndex, 0, moved);
+                  return { ...sess, exercises: list };
+                }),
+              }
+        ),
+      }));
+    },
+    [commit]
+  );
+
+  const createProgramSession = useCallback(
+    (microcycleId: string, title: string): ProgramSession => {
+      const currentMc = stateRef.current.microcycles.find(
+        (m) => m.id === microcycleId
+      );
+      const nextNum = (currentMc?.sessions.length || 0) + 1;
+      const created: ProgramSession = {
+        id: `sess-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        sessionNumber: nextNum,
+        title: title.trim() || `Sessione ${nextNum}`,
+        exercises: [],
+      };
+      commit((s) => ({
+        ...s,
+        microcycles: s.microcycles.map((mc) =>
+          mc.id !== microcycleId
+            ? mc
+            : { ...mc, sessions: [...mc.sessions, created] }
+        ),
+      }));
+      return created;
+    },
+    [commit]
+  );
+
+  const renameProgramSession = useCallback(
+    (microcycleId: string, sessionId: string, title: string) => {
+      const clean = title.trim();
+      if (!clean) return;
+      commit((s) => ({
+        ...s,
+        microcycles: s.microcycles.map((mc) =>
+          mc.id !== microcycleId
+            ? mc
+            : {
+                ...mc,
+                sessions: mc.sessions.map((sess) =>
+                  sess.id === sessionId ? { ...sess, title: clean } : sess
+                ),
+              }
+        ),
+      }));
+    },
+    [commit]
+  );
+
+  const deleteProgramSession = useCallback(
+    (microcycleId: string, sessionId: string) => {
+      commit((s) => ({
+        ...s,
+        microcycles: s.microcycles.map((mc) =>
+          mc.id !== microcycleId
+            ? mc
+            : {
+                ...mc,
+                sessions: mc.sessions.filter((sess) => sess.id !== sessionId),
+              }
+        ),
+      }));
+    },
+    [commit]
+  );
+
+  const updateWorkoutLog = useCallback(
+    (logId: string, updater: (prev: WorkoutLog) => WorkoutLog) => {
+      let updatedRecord: WorkoutLog | null = null;
+      commit((s) => ({
+        ...s,
+        workoutLogs: s.workoutLogs.map((w) => {
+          if (w.id !== logId) return w;
+          const draft = updater(w);
+          let totalTonnage = 0;
+          let completedSets = 0;
+          const recalculatedExercises = draft.exercises.map((ex) => ({
+            ...ex,
+            sets: ex.sets.map((st, idx) => {
+              const e1rm = calculateE1RM(
+                st.weight,
+                st.reps,
+                st.rpe,
+                s.rpeTable
+              );
+              if (st.completed) {
+                completedSets += 1;
+                if (!st.isWarmup) {
+                  totalTonnage += (st.weight || 0) * (st.reps || 0);
+                }
+              }
+              return { ...st, setNumber: idx + 1, e1rm };
+            }),
+          }));
+          updatedRecord = {
+            ...draft,
+            exercises: recalculatedExercises,
+            completedSets,
+            totalTonnage: Math.round(totalTonnage),
+          };
+          return updatedRecord;
+        }),
+      }));
+
+      const sb = getSupabaseClient();
+      if (sb && userId && updatedRecord) {
+        const rec: WorkoutLog = updatedRecord;
+        sb.from("workout_logs")
+          .upsert({
+            id: rec.id,
+            user_id: userId,
+            microcycle_id: rec.microcycleId,
+            session_id: rec.sessionId,
+            session_title: rec.sessionTitle,
+            completed_at: rec.completedAt,
+            duration_minutes: rec.durationMinutes,
+            total_tonnage: rec.totalTonnage,
+            difficulty: rec.difficulty ?? null,
+            notes: rec.notes ?? null,
+            payload: rec,
+          })
+          .then(({ error }) => {
+            if (error) setSyncError(error.message);
+          });
+      }
+    },
+    [commit, userId]
+  );
+
+  const deleteWorkoutLog = useCallback(
+    (logId: string) => {
+      commit((s) => ({
+        ...s,
+        workoutLogs: s.workoutLogs.filter((w) => w.id !== logId),
+      }));
+      const sb = getSupabaseClient();
+      if (sb && userId) {
+        sb.from("workout_logs")
+          .delete()
+          .eq("id", logId)
+          .eq("user_id", userId)
+          .then(({ error }) => {
+            if (error) setSyncError(error.message);
+          });
+      }
+    },
+    [commit, userId]
   );
 
   const addCustomExercise = useCallback(
@@ -1162,6 +1565,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     lastCompletedWorkout,
     dismissCompletedSummary,
     setTheme,
+    setUnit,
+    setSoundEnabled,
     setActiveMicrocycle,
     startWorkout,
     updateDraftSet,
@@ -1169,11 +1574,22 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     removeDraftSet,
     updateDraftExerciseNote,
     swapDraftExercise,
+    setDraftRestTimer,
+    setDraftActiveIndex,
+    toggleSkipDraftExercise,
+    restoreDraftSnapshot,
     cancelDraft,
     completeWorkout,
+    updateWorkoutLog,
+    deleteWorkoutLog,
     updateProgramExercise,
+    updateExerciseDefaults,
     addExerciseToSession,
     removeExerciseFromSession,
+    reorderSessionExercises,
+    createProgramSession,
+    renameProgramSession,
+    deleteProgramSession,
     addCustomExercise,
     getMacroDay,
     setDayMacroProfile,

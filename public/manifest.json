@@ -1,12 +1,12 @@
 {
-  "name": "G-Fit · Gym & Chef",
+  "name": "G-Fit · Ghisa Tracker",
   "short_name": "G-Fit",
-  "description": "Gym Tracker e Piano Famiglia per 5 persone",
+  "description": "Tracker palestra mobile-first ad alto contrasto con pausa a onda e piano cucina.",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#F2F2F7",
-  "theme_color": "#F2F2F7",
+  "background_color": "#0B0C0A",
+  "theme_color": "#0B0C0A",
   "icons": [
     {
       "src": "/icons/icon-192.png",

@@ -66,19 +66,24 @@ export function calculateE1RM(
  * Parses PT rest strings like "1,5-3 minuti" or "3-5 minuti" into sensible timer defaults (seconds).
  */
 export function parseRestSeconds(restStr: string): number {
-  const s = (restStr || "").toLowerCase();
+  const s = (restStr || "").toLowerCase().trim();
+  if (!s) return 90;
   if (s.includes("3-5") || s.includes("3 - 5")) return 180;
   if (s.includes("1,5-3") || s.includes("1.5-3")) return 120;
   if (s.includes("1-2")) return 90;
+  if (s.includes("90")) return 90;
   if (s.includes("60") || s.includes("1 min")) return 60;
   const match = s.match(/(\d+(?:[.,]\d+)?)/);
   if (match) {
     const num = Number(match[1].replace(",", "."));
-    if (Number.isFinite(num)) {
+    if (Number.isFinite(num) && num > 0) {
+      if (s.includes("sec") || s.includes("s")) {
+        return num <= 10 && s.includes("min") ? Math.round(num * 60) : Math.round(num);
+      }
       return num <= 10 ? Math.round(num * 60) : Math.round(num);
     }
   }
-  return 120;
+  return 90;
 }
 
 export function calculateSessionSetsCount(session: ProgramSession): number {

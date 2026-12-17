@@ -3,29 +3,32 @@
 import React from "react";
 import {
   Activity,
-  Dumbbell,
+  ClipboardList,
   Flame,
+  History,
   TrendingUp,
   UtensilsCrossed,
 } from "lucide-react";
 
-export type TabKey = "oggi" | "palestra" | "dieta" | "progressi";
+export type TabKey = "oggi" | "palestra" | "storico" | "progressi" | "dieta";
 
 const TABS: Array<{
   key: TabKey;
   label: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: React.ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
 }> = [
-  { key: "oggi", label: "Oggi", icon: Flame },
-  { key: "palestra", label: "Palestra", icon: Dumbbell },
-  { key: "dieta", label: "Chef & Dieta", icon: UtensilsCrossed },
+  { key: "oggi", label: "Home", icon: Flame },
+  { key: "palestra", label: "Schede", icon: ClipboardList },
+  { key: "storico", label: "Storico", icon: History },
   { key: "progressi", label: "Progressi", icon: TrendingUp },
+  { key: "dieta", label: "Chef", icon: UtensilsCrossed },
 ];
 
 export function AppShell({
   activeTab,
   onSelectTab,
   hasActiveWorkout,
+  activeSessionTitle,
   hideChrome,
   onResumeWorkout,
   children,
@@ -33,42 +36,53 @@ export function AppShell({
   activeTab: TabKey;
   onSelectTab: (tab: TabKey) => void;
   hasActiveWorkout: boolean;
+  activeSessionTitle?: string;
   hideChrome?: boolean;
   onResumeWorkout: () => void;
   children: React.ReactNode;
 }) {
   return (
-    <div className="min-h-screen flex flex-col max-w-lg mx-auto relative">
+    <div className="min-h-[100dvh] flex flex-col max-w-[430px] mx-auto relative bg-[var(--ghisa-bg)] text-[var(--ghisa-text)]">
       <main
-        className={`flex-1 px-4 pt-safe ${hideChrome ? "pb-6" : "pb-28"}`}
+        className={`flex-1 ${
+          hideChrome ? "px-0 pt-0 pb-0" : "px-4 pt-safe pb-[108px]"
+        }`}
       >
         {children}
       </main>
 
-      {!hideChrome && hasActiveWorkout && activeTab !== "palestra" && (
-        <div className="fixed bottom-[82px] left-0 right-0 z-30 px-4 max-w-lg mx-auto pointer-events-none">
+      {!hideChrome &&
+        hasActiveWorkout &&
+        activeTab !== "palestra" &&
+        activeTab !== "oggi" && (
+        <div className="fixed bottom-[88px] left-0 right-0 z-30 px-4 max-w-[430px] mx-auto pointer-events-none">
           <button
             type="button"
             onClick={onResumeWorkout}
-            className="pointer-events-auto w-full flex items-center justify-between px-4 py-3 rounded-2xl bg-[var(--text-primary)] text-[var(--bg-canvas)] shadow-lg active:scale-[0.98] transition"
+            className="ghisa-pressable pointer-events-auto w-full min-h-[56px] flex items-center justify-between px-4 py-3 rounded-[24px] bg-[var(--ghisa-accent)] text-[var(--ghisa-on-accent)] border-2 border-[var(--ghisa-accent)]"
           >
-            <div className="flex items-center gap-2.5">
-              <span className="w-2 h-2 rounded-full bg-[#34C759] animate-pulse" />
-              <span className="text-sm font-semibold">
-                Allenamento in corso · Riprendi
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span
+                aria-hidden="true"
+                className="w-2.5 h-2.5 rounded-full bg-[var(--ghisa-on-accent)] shrink-0"
+              />
+              <span className="text-[15px] font-bold truncate">
+                {activeSessionTitle
+                  ? `Riprendi · ${activeSessionTitle}`
+                  : "Allenamento in corso · Riprendi"}
               </span>
             </div>
-            <Activity className="w-4 h-4 opacity-80" />
+            <Activity className="w-5 h-5 shrink-0" aria-hidden="true" />
           </button>
         </div>
       )}
 
       {!hideChrome && (
         <nav
-          aria-label="Navigazione"
-          className="fixed bottom-0 left-0 right-0 z-40 glass-bar pb-safe"
+          aria-label="Navigazione principale"
+          className="fixed bottom-0 left-0 right-0 z-40 bg-[var(--ghisa-bg)] border-t border-[var(--ghisa-border)] pb-safe"
         >
-          <div className="max-w-lg mx-auto grid grid-cols-4 px-2 pt-2 pb-1">
+          <div className="max-w-[430px] mx-auto grid grid-cols-5 px-1.5 pt-2 pb-1">
             {TABS.map((t) => {
               const Icon = t.icon;
               const active = activeTab === t.key;
@@ -77,18 +91,20 @@ export function AppShell({
                   key={t.key}
                   type="button"
                   onClick={() => onSelectTab(t.key)}
-                  className={`flex flex-col items-center justify-center py-1 rounded-xl transition ${
+                  aria-current={active ? "page" : undefined}
+                  className={`ghisa-pressable min-h-[54px] flex flex-col items-center justify-center gap-1 rounded-[16px] ${
                     active
-                      ? "text-[var(--accent-primary)]"
-                      : "text-[var(--text-tertiary)]"
+                      ? "text-[var(--ghisa-accent)] bg-[var(--ghisa-surface)]"
+                      : "text-[var(--ghisa-text-muted)]"
                   }`}
                 >
                   <Icon
-                    className={`w-[22px] h-[22px] mb-0.5 ${
-                      active ? "stroke-[2.2]" : "stroke-[1.75]"
+                    aria-hidden={true}
+                    className={`w-5 h-5 ${
+                      active ? "stroke-[2.4]" : "stroke-[1.9]"
                     }`}
                   />
-                  <span className="text-[10.5px] font-semibold tracking-tight">
+                  <span className="font-display text-[14px] leading-none tracking-wide uppercase">
                     {t.label}
                   </span>
                 </button>
